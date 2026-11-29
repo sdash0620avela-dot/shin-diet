@@ -324,3 +324,16 @@ test('sessions with 0 completed sets are excluded from history', () => {
   const a = E.analyze(recs, TODAY);
   assert.ok(!a.sessions.some(s => s.date === '2026-11-27'));
 });
+
+test('plan summary is computed live from current sets; edited plans are not trimmed when time is shortened', () => {
+  const a = E.analyze(confirmed, TODAY);
+  const p = E.planSession({ store: 'honten', part: 'chest', analysis: a, today: TODAY, minutes: 75 });
+  const before = E.planStats(p, 75);
+  p.exercises[0].sets.push({ type: 'main', weight: 30, reps: 12 }, { type: 'main', weight: 30, reps: 12 });
+  const after = E.planStats(p, 75);
+  assert.equal(after.total, before.total + 2);
+  assert.match(after.text, new RegExp(`${after.total}セット（準備${after.warm}・本${after.main}）｜見積もり約${after.est}分／予定75分`));
+  p.edited = true; p.minutes = 75;
+  const short = E.fitPlanToTime(p, 45, a, {});
+  assert.equal(E.planStats(short).total, after.total);
+});

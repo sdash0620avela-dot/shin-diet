@@ -169,7 +169,7 @@
   const blankSet = (live, type, weight, reps) => live ? { id: Math.random().toString(36).slice(2), type, plannedWeight: null, plannedReps: null, weight, reps, done: false, doneAt: null, rir: null, memo: '', side: '' } : { type, weight, reps };
   function savePlanEdit(immediate) {
     const a = analysis(), p = ui.plan; if (!p) return;
-    p.edited = true; p.basedOnSessions = a.totalSessions; p.basedOnLastDate = a.lastSession ? a.lastSession.date : null;
+    p.edited = true; p.minutes = p.minutes || ui.minutes; p.summary = E.planStats(p, p.minutes).text; p.estMinutes = E.planStats(p).est; p.basedOnSessions = a.totalSessions; p.basedOnLastDate = a.lastSession ? a.lastSession.date : null;
     const write = () => writeCoach(c => { c.plans[planKey(p.store, p.part)] = JSON.parse(JSON.stringify(p)); });
     clearTimeout(savePlanEdit.t);
     if (immediate) write(); else savePlanEdit.t = setTimeout(write, 800); // 削除・並べ替えは即保存、数値入力は少し待って保存
@@ -180,7 +180,7 @@
     if (active) return mutate(s => fn(s, true), rerender);
     if (!ui.plan) return null;
     fn(ui.plan, false); savePlanEdit(rerender);
-    if (rerender) renderAll(true);
+    if (rerender) renderAll(true); else { const el = $('lvPlanSummary'); if (el) el.textContent = planLine(ui.plan); }
     return ui.plan;
   }
   function persistFinished(session) {
@@ -248,8 +248,13 @@
   const fmtTime = iso => { const d = new Date(iso); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
   const md = date => { const [, m, d] = String(date).split('-'); return `${+m}月${+d}日`; };
   const wLabel = (w, equip) => w === null || w === undefined || w === '' ? (equip === 'bodyweight' ? '自重' : '未定') : `${w}`;
+  function planLine(p) {
+    const st = E.planStats(p, ui.minutes);
+    return st.text + (st.over > 5 ? `。予定より約${st.over}分長くなります（本人が編集したセット・種目は自動で削りません）` : st.over < -10 && p.edited ? `。予定より約${-st.over}分短いメニューです` : '');
+  }
   function sourceBadge(p) {
     if (!p) return '';
+    if (p.edited) return `<span class="lv-badge ai">${p.source === 'ai' ? 'AIコーチ作成・' : ''}編集済み</span>`;
     if (p.source === 'ai') return '<span class="lv-badge ai">AIコーチ作成</span>';
     if (p.source === 'chat') return '<span class="lv-badge ai">相談で変更</span>';
     if (p.source === 'import') return '<span class="lv-badge ai">取り込み</span>';
@@ -336,7 +341,7 @@
       ? `<div class="lv-live-head" id="lvLiveHead"><div class="lv-live-top"><b>${h(E.storeLabel(active.store))}・${h(E.PARTS[active.part] || '')}</b><span id="lvCount">${done}/${total}</span></div>
           <div class="lv-muted small">開始 ${fmtTime(active.startedAt)}｜経過 <span id="lvElapsed">0分</span>｜<span id="lvSaved">自動保存済み</span></div>
           <div class="lv-progress"><div id="lvBar" style="width:${total ? Math.round(done / total * 100) : 0}%"></div></div></div>`
-      : `${selectorsHtml()}<div class="lv-card lv-plan-card"><div class="lv-plan-head">${sourceBadge(p)}<span class="lv-muted">${h(p.summary)}（準備${warmN}・本${total - warmN}）</span></div>
+      : `${selectorsHtml()}<div class="lv-card lv-plan-card"><div class="lv-plan-head">${sourceBadge(p)}<span class="lv-muted" id="lvPlanSummary">${h(planLine(p))}</span></div>
           <div class="lv-status" data-lv-status role="status" aria-live="polite">${statusText()}</div>
           ${(p.warnings || []).length ? `<details class="lv-note"><summary>注意 ${p.warnings.length}件</summary>${p.warnings.map(w => `<div>${h(w)}</div>`).join('')}</details>` : ''}
           ${(p.notes || []).length || (p.fixes || []).length ? `<details class="lv-note"><summary>メニュー作成の補足</summary>${[...(p.notes || []), ...(p.fixes || [])].map(n => `<div>${h(n)}</div>`).join('')}</details>` : ''}
@@ -522,7 +527,7 @@
     if (store && raw.length <= 12 && /今日|きょう|行く|着いた|^本店$|^塩田/.test(raw)) {
       ui.store = store; ui.part = ''; ui.plan = null; resolvePlan();
       const a = analysis(), last = [...a.sessions].reverse().find(s => E.PARTS[s.part]);
-      ui.chat.push({ who: 'coach', text: `${last ? `前回は${md(last.date)}の${E.PARTS[last.part]}。` : ''}今日は${E.storeLabel(store)}で${E.PARTS[ui.part]}です。${ui.plan.summary}を用意しました。ホームの「今日の筋トレを開始」ですぐ始められます。` });
+      ui.chat.push({ who: 'coach', text: `${last ? `前回は${md(last.date)}の${E.PARTS[last.part]}。` : ''}今日は${E.storeLabel(store)}で${E.PARTS[ui.part]}です。${E.planStats(ui.plan, ui.minutes).text}を用意しました。ホームの「今日の筋トレを開始」ですぐ始められます。` });
       renderAll(); return;
     }
     if (/伸びて|成長|前回より|比較/.test(raw) && raw.length <= 30) { ui.chat.push({ who: 'coach', text: progressAnswer() }); renderAll(); return; }

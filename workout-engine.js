@@ -548,6 +548,13 @@
   /* ---------- 予定時間への合わせ込み（spec 2：種目数を固定しない／根拠なくセットを増やさない） ----------
    * 時間が余る → 同じ刺激のセットを増やさず、別の刺激の種目を足す（本人の実施歴がある種目→動作の違う種目の順）
    * 時間が足りない → 後半の単関節種目から本セットを減らし、それでも超える時は最後の種目を外す */
+  // メニューの集計は保存済みの文字列を使わず、常に今の種目・セットから計算する（編集・時間変更を即反映）
+  function planStats(plan, minutes) {
+    const ex = (plan && plan.exercises) || [], total = ex.reduce((a, e) => a + e.sets.length, 0), warm = ex.reduce((a, e) => a + e.sets.filter(x => x.type === 'warmup').length, 0);
+    const est = Math.round(estimateSeconds(ex) / 60), m = +minutes || +(plan && plan.minutes) || 0;
+    return { exercises: ex.length, total, warm, main: total - warm, est, minutes: m, over: m ? est - m : 0,
+      text: `${storeLabel(plan.store)}・${PARTS[plan.part] || ''}｜${ex.length}種目・${total}セット（準備${warm}・本${total - warm}）｜見積もり約${est}分${m ? `／予定${m}分` : ''}` };
+  }
   function fitPlanToTime(plan, minutes, analysis, ctxIn) {
     const c = ctxIn || {}, store = plan.store, part = plan.part;
     const prefs = prefsNormalized(c.prefs), profile = profileNormalized(c.profile), ratings = ratingsNormalized(c.ratings), eqp = storeEquipment(store, c.prefs);
@@ -558,7 +565,8 @@
     const removed = new Set((plan.removed || []).map(canonicalName));
     const budget = minutes * 60;
     let secs = estimateSeconds(exercises);
-    for (let g = 0; g < 60 && secs > budget + 60; g++) {
+    // 本人が編集したメニューは、時間を短くしても本人が足したセット・種目を自動で削らない（超過は画面に表示）
+    for (let g = 0; g < 60 && !plan.edited && secs > budget + 60; g++) {
       const cand = [...exercises].reverse().find(e => e.sets.filter(x => x.type === 'main').length > 2 && kindOf(e.name) === 'isolation') || [...exercises].reverse().find(e => e.sets.filter(x => x.type === 'main').length > 2);
       if (!cand) { if (exercises.length > 3) { exercises.pop(); secs = estimateSeconds(exercises); continue; } break; }
       cand.sets.splice(cand.sets.map(x => x.type).lastIndexOf('main'), 1); secs = estimateSeconds(exercises);
@@ -952,6 +960,6 @@
 
   const api = { ENGINE_VERSION, fitPlanToTime, normName, hasHistory, latestFor, designWarmups, STORES, PARTS, PART_LABELS, ROTATION, EQUIP, CATALOG, DEFAULT_PROFILE, DEFAULT_RATINGS, STORE_EQUIPMENT, REST, normalizeStore, storeLabel, catalogEntry, exactEntry, guessEntry, canonicalName, equipOf, kindOf, inferPart, weightKey,
     parsePain, parseFreeText, parseImport, planFromImport, extractSessions, analyze, recommendPart, prefsNormalized, profileNormalized, ratingsNormalized, storeEquipment, planSession, progressMain, orderForFlow, estimateSeconds,
-    validatePlan, aiContext, localChat, applyPreferenceChanges, applyRatings, newSession, sessionExercise, summarizeSession, compareSession, localReview, planIntent, caloriesFor, sessionRecordFields, planText, formatSets, e1rm };
+    validatePlan, aiContext, localChat, applyPreferenceChanges, applyRatings, newSession, sessionExercise, summarizeSession, compareSession, localReview, planIntent, planStats, caloriesFor, sessionRecordFields, planText, formatSets, e1rm };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.WorkoutEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

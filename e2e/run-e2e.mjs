@@ -146,6 +146,17 @@ const seeded = seedCloud();
   const namesReload = await page.locator('#trainRoot .lv-ex-title').allInnerTexts();
   const gone = n => !namesAfter.some(x => x.includes(n.replace(/^\S+\s/, ''))) && !namesReload.some(x => x.includes(n.replace(/^\S+\s/, '')));
   check('編集モードで削除した種目は、同期・再描画・再読み込み後も戻らない', gone(victim) && gone(victim2), `${victim} / ${victim2} → ${namesReload.length}種目`);
+  // 報告の再現：編集でセットを追加し時間を変えると、上の集計（種目数・セット数・見積もり時間）も即座に変わる
+  if (!(await page.locator('#trainRoot [data-act="editmode"][aria-pressed="true"]').count())) await page.click('#trainRoot [data-act="editmode"]');
+  const sumBefore = await page.locator('#lvPlanSummary').innerText();
+  for (let i = 0; i < 4; i++) await page.locator('#trainRoot .lv-ex').first().locator('[data-act="addmain"]').click();
+  const sumAdded = await page.locator('#lvPlanSummary').innerText();
+  const planNow = await page.evaluate(() => WorkoutUI._ui.plan), setsNow = planNow.exercises.reduce((a, e) => a + e.sets.length, 0);
+  check('セットを追加すると上の集計（セット数・見積もり時間）が即反映', sumAdded !== sumBefore && sumAdded.includes(`${setsNow}セット`), `${sumBefore} → ${sumAdded}`);
+  await page.click('#trainRoot [data-act="minutes"][data-v="45"]');
+  const plan45 = await page.evaluate(() => WorkoutUI._ui.plan), sum45 = await page.locator('#lvPlanSummary').innerText();
+  check('時間を変えると集計も変わり、本人が追加したセットは自動で削らない', /予定45分/.test(sum45) && plan45.exercises.reduce((a, e) => a + e.sets.length, 0) === setsNow && /編集済み/.test(await page.locator('#trainRoot .lv-plan-head').innerText()), sum45);
+  for (let i = 0; i < 4; i++) await page.locator('#trainRoot .lv-ex').first().locator('[data-act="delset"]').last().click(); // 追加した4セットを削除して元に戻す
   if (await page.locator('#trainRoot [data-act="editmode"][aria-pressed="true"]').count()) await page.click('#trainRoot [data-act="editmode"]');
   await page.click('#trainRoot [data-act="minutes"][data-v="60"]');
   // メニュー生成 10パターン
