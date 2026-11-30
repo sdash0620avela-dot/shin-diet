@@ -334,12 +334,11 @@
     const active = readActive(), store = (active || ui.plan || {}).store || ui.store;
     let ev; try { ev = E.evidenceFor(analysis(), store, e.name, coach().brief); } catch (err) { ev = null; }
     if (!ev) return `<div class="lv-last">前回実績：${e.last ? h(e.last) : '—'}</div>`;
-    const where = ev.shared ? '' : `（${h(E.storeLabel(store))}）`;
-    const main = ev.same ? `前回実績${where}：${h(ev.same.sets)}<span class="lv-muted small">（${md(ev.same.date)}${ev.same.unknownStore ? '・店舗未記録の記録' : ''}）</span>` : `前回実績${where}：アプリの履歴に記録なし`;
+    const main = ev.same ? `前回：${md(ev.same.date)} ${ev.same.unknownStore ? '店舗未記録' : h(E.storeLabel(ev.same.store || store))} ${h(ev.same.sets)}` : 'この種目の記録はまだありません（準備セットで重さを決めてください）';
     const other = !ev.same && ev.others.length ? `<div class="lv-muted small">参考：${ev.others.map(o => `${h(E.storeLabel(o.store))} ${md(o.date)} ${h(o.sets)}`).join('／')}（店舗・機器が違うため重量は換算していません）</div>` : '';
     const prompt = !ev.same && ev.prompt.length ? `<div class="lv-muted small">プロンプトの記載：${ev.prompt.map(h).join('／')}</div>` : '';
-    const none = !ev.same && !ev.others.length && !ev.prompt.length ? `<div class="lv-muted small">履歴にもプロンプトにも記録が見つかりません。重量は準備セットで確認してください。</div>` : '';
-    return `<div class="lv-last">${main}</div>${other}${prompt}${none}`;
+
+    return `<div class="lv-last">${main}</div>${other}${prompt}`;
   }
   function exerciseCard(e, ei, live) {
     const all = live && e.sets.length && e.sets.every(x => x.done), collapsed = live && (e.collapsed ?? all) && !ui.editMode;
