@@ -10,7 +10,7 @@
   const h = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const readSettings = () => sets();
   const TIMEOUT = { plan: 60000, chat: 60000, review: 45000 };
-  const ui = { store: '', part: '', minutes: 0, fatigue: null, pain: '', plan: null, aiState: {}, chat: [], proposal: null, finishing: false, saving: false, result: null,
+  const ui = { store: '', part: '', minutes: 0, fatigue: null, pain: '', plan: null, aiState: {}, aiPending: {}, chat: [], proposal: null, finishing: false, saving: false, result: null,
     hist: { store: '', part: '', q: '', period: '90', open: '' }, graphEx: '', queuedKey: '', autoOpened: false, renderedFor: '' };
   let tick = null, mirrorTimer = null;
 
@@ -116,7 +116,7 @@
     if (!target || (ui.aiState[key] && ui.aiState[key].state === 'loading')) return;
     if (!userInitiated && ui.aiState[key] && ['done', 'error'].includes(ui.aiState[key].state)) return;
     if (userInitiated && !ensureAiConsent()) return;
-    ui.aiState[key] = { state: 'loading', startedAt: Date.now() };
+    ui.aiState[key] = { state: 'loading', startedAt: Date.now(), user: !!userInitiated };
     renderStatus();
     const st = setInterval(() => { if (!ui.aiState[key] || ui.aiState[key].state !== 'loading') { clearInterval(st); return; } renderStatus(); }, 1000);
     const c = coach(), a = analysis(), s = readSettings();
@@ -125,10 +125,16 @@
         context: E.aiContext(a, target.store, target.part, c.prefs, c.profile, c.ratings), baseline: target.exercises.map(e => ({ name: e.name, sets: e.sets, restSec: e.restSec, reason: e.reason })) }, TIMEOUT.plan);
       const plan = E.validatePlan(body, target, a, c.prefs, c.profile, c.ratings);
       if (!plan) throw new Error('AIの出力を検証できなかったため、前回実績からのメニューを使います');
-      plan.aiModel = body.model || ''; plan.aiMs = body._ms; plan.basedOnSessions = a.totalSessions; plan.basedOnLastDate = a.lastSession ? a.lastSession.date : null; plan.minutes = target.minutes;
-      if (key.endsWith(':base')) writeCoach(cc => { cc.plans[planKey(plan.store, plan.part)] = plan; });
-      ui.aiState[key] = { state: 'done', ms: body._ms };
-      if (!readActive() && ui.plan && planKey(ui.plan.store, ui.plan.part) === planKey(plan.store, plan.part)) { ui.plan = plan; renderAll(); } else renderStatus();
+      plan.edited = false; plan.aiModel = body.model || ''; plan.aiMs = body._ms; plan.basedOnSessions = a.totalSessions; plan.basedOnLastDate = a.lastSession ? a.lastSession.date : null; plan.minutes = target.minutes;
+      rememberAiMs(body._ms);
+      const k2 = planKey(plan.store, plan.part), saved = coach().plans[k2];
+      // 本人が編集・相談で変えたメニューは、本人が頼んだとき以外は勝手に置き換えない
+      const keepMine = !userInitiated && ((saved && (saved.edited || saved.source === 'chat' || saved.source === 'import')) || (ui.plan && planKey(ui.plan.store, ui.plan.part) === k2 && (ui.plan.edited || ui.plan.source !== 'local')));
+      ui.aiState[key] = { state: 'done', ms: body._ms, at: Date.now() };
+      if (keepMine) { ui.aiPending[k2] = plan; renderStatus(); return; }
+      if (key.endsWith(':base') || userInitiated) writeCoach(cc => { cc.plans[k2] = plan; });
+      delete ui.aiPending[k2];
+      if (!readActive() && ui.plan && planKey(ui.plan.store, ui.plan.part) === k2) { ui.plan = plan; renderAll(); toast(`AIコーチのメニューに更新しました（${E.storeLabel(plan.store)}・${E.PARTS[plan.part]}）`); } else renderStatus();
     } catch (error) {
       ui.aiState[key] = { state: 'error', message: error.message || 'AIの作成に失敗しました' };
       renderStatus();
@@ -260,15 +266,27 @@
     if (p.source === 'import') return '<span class="lv-badge ai">取り込み</span>';
     return '<span class="lv-badge">前回実績から作成</span>';
   }
+  function aiMsList() { try { return JSON.parse(localStorage.getItem('lvAiPlanMs') || '[]'); } catch (e) { return []; } }
+  function rememberAiMs(ms) { if (!ms) return; try { localStorage.setItem('lvAiPlanMs', JSON.stringify([...aiMsList(), ms].slice(-5))); } catch (e) {} }
+  function aiEtaSec() { const l = aiMsList(); return l.length ? Math.max(5, Math.round(l.reduce((a, b) => a + b, 0) / l.length / 1000)) : 30; }
+  const hm = iso => { const d = new Date(iso); return isNaN(d) ? '' : `${d.getMonth() + 1}/${d.getDate()} ${d.getHours()}:${String(d.getMinutes()).padStart(2, '0')}`; };
+  // メニューの出どころとAIの状態を、常に1行で表示する（「更新中なのか・何を見ているのか」が分かるように）
   function statusText() {
-    const st = ui.aiState[ui.planKey] || {};
-    if (!ui.plan || ui.plan.source !== 'local') return '';
-    if (st.state === 'queued') return 'AIコーチが調整します（このまま開始できます）';
-    if (st.state === 'loading') return `AIコーチが調整中…${Math.round((Date.now() - st.startedAt) / 1000)}秒（最大60秒・このまま開始できます）`;
-    if (st.state === 'error') return `AIに接続できませんでした：${h(st.message)} <button type="button" class="lv-link" data-act="airetry">再試行</button>`;
-    if (st.state === 'consent') return '<button type="button" class="lv-link" data-act="airetry">AIコーチに調整してもらう</button>';
-    if (st.state === 'login') return '設定からログインするとAIコーチが調整します';
-    return '';
+    const p = ui.plan; if (!p || readActive()) return '';
+    const st = ui.aiState[ui.planKey] || {}, k = planKey(p.store, p.part), where = `${E.storeLabel(p.store)}・${E.PARTS[p.part] || ''}`;
+    const redo = canAutoAi() || cloudUser ? ` <button type="button" class="lv-link" data-act="airedo">AIで作り直す</button>` : '';
+    if (st.state === 'loading') { const sec = Math.round((Date.now() - st.startedAt) / 1000), eta = aiEtaSec();
+      return `<span class="lv-spin" aria-hidden="true"></span>AIコーチが${h(where)}のメニューを作成中… ${sec}秒（目安 約${eta}秒・最大60秒）。${st.user ? '完成したら自動で切り替えます。' : '今は前回実績からの仮メニューです。完成したら自動で切り替えます。'}このまま開始もできます。`; }
+    if (st.state === 'queued') return `<span class="lv-spin" aria-hidden="true"></span>まもなくAIコーチが${h(where)}のメニューを作成します（今は前回実績からの仮メニュー）`;
+    if (ui.aiPending[k]) return `AIコーチの新しいメニューができました（今の表示はあなたが編集・相談で変えたメニュー）。 <button type="button" class="lv-link" data-act="aiswitch">AIのメニューに切り替える</button> <button type="button" class="lv-link" data-act="aikeep">今のままにする</button>`;
+    if (st.state === 'error') return `AIに接続できませんでした：${h(st.message)}。今は前回実績からのメニューです。 <button type="button" class="lv-link" data-act="airedo">もう一度AIに作ってもらう</button>`;
+    if (p.edited) return `あなたが編集したメニュー（${h(where)}）。${redo}`;
+    if (p.source === 'ai') return `AIコーチ作成：${hm(p.createdAt)}（${st.state === 'done' ? 'たった今作成' : '保存済み'}）。${redo}`;
+    if (p.source === 'chat') return `AIコーチとの相談で変更したメニュー。${redo}`;
+    if (p.source === 'import') return `貼り付けたメニュー。${redo}`;
+    if (st.state === 'consent') return `前回実績から自動作成。 <button type="button" class="lv-link" data-act="airedo">AIコーチに作ってもらう</button>`;
+    if (st.state === 'login') return '前回実績から自動作成（設定からログインするとAIコーチが作成します）';
+    return `前回実績から自動作成。${redo}`;
   }
   function renderStatus() { document.querySelectorAll('[data-lv-status]').forEach(el => { el.innerHTML = statusText(); }); }
   function signature() { let id = ''; try { id = activeStorageId; } catch (e) {} return `${id}|${recs().length}|${coach().updatedAt}`; }
@@ -342,7 +360,7 @@
           <div class="lv-muted small">開始 ${fmtTime(active.startedAt)}｜経過 <span id="lvElapsed">0分</span>｜<span id="lvSaved">自動保存済み</span></div>
           <div class="lv-progress"><div id="lvBar" style="width:${total ? Math.round(done / total * 100) : 0}%"></div></div></div>`
       : `${selectorsHtml()}<div class="lv-card lv-plan-card"><div class="lv-plan-head">${sourceBadge(p)}<span class="lv-muted" id="lvPlanSummary">${h(planLine(p))}</span></div>
-          <div class="lv-status" data-lv-status role="status" aria-live="polite">${statusText()}</div>
+          <div class="lv-status" data-lv-status>${statusText()}</div>
           ${(p.warnings || []).length ? `<details class="lv-note"><summary>注意 ${p.warnings.length}件</summary>${p.warnings.map(w => `<div>${h(w)}</div>`).join('')}</details>` : ''}
           ${(p.notes || []).length || (p.fixes || []).length ? `<details class="lv-note"><summary>メニュー作成の補足</summary>${[...(p.notes || []), ...(p.fixes || [])].map(n => `<div>${h(n)}</div>`).join('')}</details>` : ''}
           <p class="lv-muted small">開始前に重量・回数を直せます。完了チェックは開始後に使えます。</p></div>`;
@@ -351,7 +369,7 @@
       ${p.exercises.map((e, ei) => exerciseCard(e, ei, !!active)).join('')}
       ${ui.editMode ? `<div class="lv-card">${addExerciseHtml(p.part)}</div>` : ''}
       ${active && ui.finishing ? finishHtml(active) : ''}
-      <div class="lv-bar">${active ? `<div id="lvRest" class="lv-rest"></div><button type="button" class="lv-primary ${ui.finishing ? 'sub' : ''}" data-act="finish">${ui.finishing ? '入力に戻る' : '終了する'}</button>` : `<button type="button" class="lv-primary" data-act="start">この内容で筋トレを開始</button>`}</div>`;
+      <div class="lv-bar">${active ? `<div id="lvRest" class="lv-rest"></div><button type="button" class="lv-primary ${ui.finishing ? 'sub' : ''}" data-act="finish">${ui.finishing ? '入力に戻る' : '終了する'}</button>` : `<div class="lv-bar-status small" data-lv-status role="status" aria-live="polite">${statusText()}</div><button type="button" class="lv-primary" data-act="start">この内容で筋トレを開始</button>`}</div>`;
     if (active) { tick = setInterval(() => { renderElapsed(active); renderRest(); }, 1000); renderElapsed(active); renderRest(); renderSaveState(active); }
   }
   function finishHtml(s) {
@@ -628,13 +646,18 @@
     const ei = exEl ? +exEl.dataset.ei : -1, si = setEl ? +setEl.dataset.si : -1;
     const replan = () => { ui.plan = null; ui.result = null; resolvePlan(); renderAll(); };
     switch (act) {
-      case 'store': ui.store = v; if (ui.part) writeCoach(c => { c.today = { date: today(), part: ui.part, store: v }; }); replan(); break;
+      case 'store': ui.store = v; if (ui.part) writeCoach(c => { c.today = { date: today(), part: ui.part, store: v }; }); replan(); if (ui.plan) toast(`${E.storeLabel(v)}・${E.PARTS[ui.part]}のメニューに切り替えました`); break;
       case 'part': ui.part = v; writeCoach(c => { c.today = { date: today(), part: v, store: ui.store || c.lastStore || 'honten' }; }); replan(); break;
       case 'minutes': ui.minutes = +v; replan(); break;
       case 'fatigue': ui.fatigue = ui.fatigue === +v ? null : +v; replan(); break;
       case 'start': ui.pain = ($('lvPainInput') || {}).value ?? ui.pain; startSession(); break;
       case 'tohome': ui.result = null; ui.plan = null; renderAll(false); window.scrollTo({ top: 0 }); break;
-      case 'airetry': aiPlan(true, ui.plan, ui.planKey); break;
+      case 'airetry': case 'airedo': {
+        const p = ui.plan; if (!p) break;
+        if ((p.edited || p.source === 'chat' || p.source === 'import') && !confirm('今のメニュー（編集・相談・貼り付けの変更）を、AIコーチが作る新しいメニューに置き換えます。よろしいですか？')) break;
+        const d = defaults(); ui.aiState[ui.planKey] = {}; aiPlan(true, localPlan({ ...d, store: p.store, part: p.part, minutes: ui.minutes || p.minutes || d.minutes }), ui.planKey); break; }
+      case 'aiswitch': { const k = planKey(ui.plan.store, ui.plan.part), np = ui.aiPending[k]; if (!np) break; delete ui.aiPending[k]; writeCoach(c => { c.plans[k] = np; }); ui.plan = np; renderAll(); toast('AIコーチのメニューに切り替えました'); break; }
+      case 'aikeep': { delete ui.aiPending[planKey(ui.plan.store, ui.plan.part)]; renderStatus(); break; }
       case 'pup': case 'pdown': case 'pdel': {
         const p = JSON.parse(JSON.stringify(ui.plan)), i = +btn.dataset.i;
         if (act === 'pdel') p.exercises.splice(i, 1); else { const j = act === 'pup' ? i - 1 : i + 1; if (j < 0 || j >= p.exercises.length) break; [p.exercises[i], p.exercises[j]] = [p.exercises[j], p.exercises[i]]; }

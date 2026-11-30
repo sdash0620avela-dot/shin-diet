@@ -309,6 +309,40 @@ const seeded = seedCloud();
   await context.close();
 }
 {
+  // AIの状態表示・勝手に置き換えない・作り直しボタン（報告：更新中か分からない／店舗を変えても出ない）
+  ai.mode = 'ok'; ai.delay = 2500;
+  const { context, page } = await newDevice();
+  await page.goto(BASE); await ready(page);
+  await page.click('#trainRoot [data-act="part"][data-v="chest"]');
+  const bar = page.locator('#trainRoot .lv-bar [data-lv-status]');
+  await page.waitForFunction(() => /作成中/.test(document.querySelector('#trainRoot .lv-bar [data-lv-status]').textContent), null, { timeout: 5000 }).catch(() => {});
+  const loadingText = await bar.innerText();
+  check('AI作成中は画面下（開始ボタンの上）に「作成中・経過秒・目安」を常に表示', /作成中… \d+秒（目安 約\d+秒/.test(loadingText) && await bar.isVisible(), loadingText);
+  await page.waitForFunction(() => WorkoutUI._ui.plan && WorkoutUI._ui.plan.source === 'ai', null, { timeout: 8000 }).catch(() => {});
+  const doneText = await bar.innerText();
+  check('AI完成後は「AIコーチ作成：日時」と「AIで作り直す」ボタンを表示', /AIコーチ作成：\d+\/\d+ \d+:\d+/.test(doneText) && (await page.locator('#trainRoot .lv-bar [data-act="airedo"]').count()) === 1, doneText);
+  // 店舗を変える→仮メニューを編集→AIが完成しても勝手に置き換えない
+  await page.click('#trainRoot [data-act="store"][data-v="shioda"]');
+  check('店舗を変えると、その店舗のメニューに切り替わる', await page.evaluate(() => WorkoutUI._ui.plan.store === 'shioda') && /塩田店・胸/.test(await page.locator('#lvPlanSummary').innerText()));
+  const w = page.locator('#trainRoot .lv-ex').first().locator('tr[data-si]').last().locator('[data-f="weight"]');
+  await w.fill('77'); await w.dispatchEvent('change');
+  await page.waitForFunction(() => Object.keys(WorkoutUI._ui.aiPending).length > 0 || (WorkoutUI._ui.aiState['shioda:chest:base'] || {}).state === 'done', null, { timeout: 9000 }).catch(() => {});
+  const kept = await page.evaluate(() => ({ src: WorkoutUI._ui.plan.source, edited: !!WorkoutUI._ui.plan.edited, pending: Object.keys(WorkoutUI._ui.aiPending) }));
+  const pendText = await bar.innerText();
+  check('編集したメニューはAIが完成しても勝手に置き換えず、「切り替える／今のまま」を選べる', kept.edited && kept.src === 'local' && kept.pending.includes('shioda:chest') && /新しいメニューができました/.test(pendText), JSON.stringify(kept));
+  await page.click('#trainRoot .lv-bar [data-act="aiswitch"]');
+  check('「AIのメニューに切り替える」で切り替わる', await page.evaluate(() => WorkoutUI._ui.plan.source === 'ai' && !WorkoutUI._ui.plan.edited));
+  // 作り直し：押すと作成中になり、完成したら置き換わる
+  const before = await page.evaluate(() => WorkoutUI._ui.plan.createdAt);
+  await page.click('#trainRoot .lv-bar [data-act="airedo"]');
+  const redoText = await bar.innerText();
+  await page.waitForFunction(b => WorkoutUI._ui.plan.source === 'ai' && WorkoutUI._ui.plan.createdAt !== b, before, { timeout: 9000 }).catch(() => {});
+  check('「AIで作り直す」で作成中を表示し、完成したら新しいメニューに更新', /作成中/.test(redoText) && await page.evaluate(b => WorkoutUI._ui.plan.createdAt !== b, before), redoText.slice(0, 60));
+  await page.screenshot({ path: join(OUT, 'v23-ai-status.png') });
+  ai.delay = 300;
+  await context.close();
+}
+{
   // エラー耐性：AI遅延・AI出力不正・クラウド同期失敗・履歴不足
   ai.mode = 'slow';
   const user = { id: 'e2e-new', email: 'n@example.test' };
@@ -325,7 +359,7 @@ const seeded = seedCloud();
   await d2.page.goto(BASE); await ready(d2.page);
   await d2.page.click('#trainRoot [data-act="part"][data-v="arms"]');
   await d2.page.waitForFunction(() => /AIに接続できませんでした|検証できなかった/.test(document.querySelector('#trainRoot [data-lv-status]').textContent), null, { timeout: 8000 }).catch(() => {});
-  const stText = await d2.page.locator('#trainRoot [data-lv-status]').innerText();
+  const stText = await d2.page.locator('#trainRoot [data-lv-status]').first().innerText();
   check('AI出力が不正でも検証して前回実績のメニューを維持（無期限待機なし）', /検証できなかった/.test(stText) && await d2.page.evaluate(() => WorkoutUI._ui.plan.source === 'local'), stText);
   ai.mode = 'ok'; cloud.fail = true;
   await d2.page.click('#trainRoot [data-act="start"]'); await d2.page.locator('.lv-live-head').waitFor();
