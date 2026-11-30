@@ -123,7 +123,7 @@
     try {
       const body = await aiPost({ kind: 'workout_plan', store: target.store, part: target.part, minutes: target.minutes, fatigue: ui.fatigue, pain: ui.pain, healthNotes: s.healthNotes || '', brief: c.brief,
         context: E.aiContext(a, target.store, target.part, c.prefs, c.profile, c.ratings), baseline: target.exercises.map(e => ({ name: e.name, sets: e.sets, restSec: e.restSec, reason: e.reason })) }, TIMEOUT.plan);
-      const checked = E.validatePlan(body, target, a, c.prefs, c.profile, c.ratings);
+      const checked = E.validatePlan(body, target, a, c.prefs, c.profile, c.ratings, { brief: c.brief });
       if (!checked) throw new Error('AIの出力を検証できなかったため、前回実績からのメニューを使います');
       // AIのメニューも予定時間に合わせる（短すぎる時は別の種目を追加、セットの水増しはしない）
       const aiEst = E.planStats(checked).est;
@@ -329,14 +329,26 @@
   }
 
   /* ---------- 共通のセット単位コンポーネント（開始前＝確認・編集、開始後＝実行） ---------- */
+  // 前回実績の表示：アプリの履歴にない時も「未実施」とは断定しない。他店舗の実績とプロンプトの記載を示す
+  function evidenceHtml(e) {
+    const active = readActive(), store = (active || ui.plan || {}).store || ui.store;
+    let ev; try { ev = E.evidenceFor(analysis(), store, e.name, coach().brief); } catch (err) { ev = null; }
+    if (!ev) return `<div class="lv-last">前回実績：${e.last ? h(e.last) : '—'}</div>`;
+    const where = ev.shared ? '' : `（${h(E.storeLabel(store))}）`;
+    const main = ev.same ? `前回実績${where}：${h(ev.same.sets)}<span class="lv-muted small">（${md(ev.same.date)}${ev.same.unknownStore ? '・店舗未記録の記録' : ''}）</span>` : `前回実績${where}：アプリの履歴に記録なし`;
+    const other = !ev.same && ev.others.length ? `<div class="lv-muted small">参考：${ev.others.map(o => `${h(E.storeLabel(o.store))} ${md(o.date)} ${h(o.sets)}`).join('／')}（店舗・機器が違うため重量は換算していません）</div>` : '';
+    const prompt = !ev.same && ev.prompt.length ? `<div class="lv-muted small">プロンプトの記載：${ev.prompt.map(h).join('／')}</div>` : '';
+    const none = !ev.same && !ev.others.length && !ev.prompt.length ? `<div class="lv-muted small">履歴にもプロンプトにも記録が見つかりません。重量は準備セットで確認してください。</div>` : '';
+    return `<div class="lv-last">${main}</div>${other}${prompt}${none}`;
+  }
   function exerciseCard(e, ei, live) {
     const all = live && e.sets.length && e.sets.every(x => x.done), collapsed = live && (e.collapsed ?? all) && !ui.editMode;
     let w = 0, m = 0;
     const head = `<div class="lv-ex-head"><button type="button" class="lv-ex-title" data-act="toggleex">${['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩', '⑪', '⑫'][ei] || ei + 1} ${h(e.name)}${all ? ' ✓' : ''}</button><span class="lv-muted small">${h(E.EQUIP[e.equip] ? E.EQUIP[e.equip].label : '')}</span></div>`;
     if (collapsed) return `<section class="lv-ex done" data-ei="${ei}">${head}<div class="lv-muted small">${e.sets.filter(x => x.done).map(x => `${wLabel(x.weight, e.equip)}×${x.reps}`).join('、')}</div></section>`;
     return `<section class="lv-ex ${all ? 'done' : ''}" data-ei="${ei}">${head}
-      <div class="lv-last">前回実績：${e.last ? h(e.last) : (e.isNew ? '記録なし（新種目）' : '—')}</div>
-      <div class="lv-muted small">レスト：<button type="button" class="lv-link" data-act="restedit">${e.restSec}秒</button>${e.atStore === false && !e.isNew ? '｜この店舗では未実施' : ''}</div>
+      ${evidenceHtml(e)}
+      <div class="lv-muted small">レスト：<button type="button" class="lv-link" data-act="restedit">${e.restSec}秒</button></div>
       ${e.reason ? `<details class="small lv-why"><summary>根拠</summary>${h(e.reason)}${e.newReason ? '<br>' + h(e.newReason) : ''}</details>` : ''}
       <table class="lv-sets"><thead><tr><th>区分</th><th>重量kg</th><th>回数</th><th>完了</th></tr></thead><tbody>
       ${e.sets.map((x, si) => { const label = x.type === 'warmup' ? `準備${++w}` : `本${++m}`; return `<tr class="${x.done ? 'done' : ''}" data-si="${si}">

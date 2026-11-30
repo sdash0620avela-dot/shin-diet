@@ -532,6 +532,17 @@
     if (newerElsewhere) note += ` より新しい${lastMain(newerElsewhere).date.slice(5).replace('-', '/')}の${storeLabel(newerElsewhere.store)}の実績は、機器が違うため重量に使っていません。`;
     return { stat: pick, exposure, note: note.trim() };
   }
+  // 種目の根拠を全部集める：この店舗の実績・他店舗の実績（機器が違うので参考）・本人のプロンプトの記載
+  function evidenceFor(analysis, store, name, brief) {
+    const n = canonicalName(name), ref = latestFor(analysis, store, name);
+    const lastMain = st => st ? [...st.exposures].reverse().find(x => x.main.length) || null : null;
+    const others = Object.values(analysis.byKey).filter(st => st.name === n && st.store && st.store !== store && lastMain(st)).map(st => ({ store: st.store, date: lastMain(st).date, sets: formatSets(lastMain(st).sets) }));
+    const entry = exactEntry(n), keys = [...new Set([n, normName(name), ...((entry && entry.aliases) || [])].map(x => normName(x).toLowerCase()).filter(x => x.length >= 3))];
+    const lines = String(brief || '').split(/[\n。]/).map(x => x.trim()).filter(x => x.length >= 4 && keys.some(k => normName(x).toLowerCase().includes(k)));
+    const label = storeLabel(store).replace('店', '');
+    const prompt = lines.sort((a, b) => (+b.includes(label)) - (+a.includes(label)) || (+/\d+\s*[×xX*]\s*\d+/.test(b)) - (+/\d+\s*[×xX*]\s*\d+/.test(a))).slice(0, 2).map(x => x.length > 90 ? x.slice(0, 90) + '…' : x);
+    return { same: ref.exposure ? { date: ref.exposure.date, sets: formatSets(ref.exposure.sets), unknownStore: !ref.exposure.store } : null, others, prompt, shared: !!(EQUIP[equipOf(name)] || {}).shared };
+  }
   // 準備セットの設計（spec 6-4）：前回の準備セットを優先。なければ主力（複合種目・その部位の最初の2種目）にだけ、本セットの重さに応じて入れる
   function designWarmups(name, mains, lastEx, before) {
     const prev = lastEx ? (lastEx.sets || []).filter(s => s.type === 'warmup').map(s => ({ type: 'warmup', weight: s.weight, reps: s.reps })) : [];
@@ -719,7 +730,9 @@
       }
       const lastEx = stat ? stat.last : null;
       return { id: uid(), name, part: (exactEntry(name) || guessEntry(name) || {}).part || localPlan.part, equip: equipOf(name), restSec: Math.max(30, Math.min(300, firstInt(raw.restSec) || restFor(store, name))),
-        reason: (() => { const r = String(raw.reason || '').slice(0, 200), it = lastEx ? planIntent(lastEx.main, sets.filter(x => x.type === 'main'), r) : ''; return it && !r.includes(it) ? `${it} ${r}`.trim() : r; })(), isNew: !hasHistory(analysis, name), newReason: String(raw.newReason || '').slice(0, 200),
+        reason: (() => { const r = String(raw.reason || '').slice(0, 200), it = lastEx ? planIntent(lastEx.main, sets.filter(x => x.type === 'main'), r) : '';
+          const basis = !lastEx && sets.some(x => x.type === 'main' && x.weight !== null) ? (evidenceFor(analysis, store, name, opts && opts.brief).prompt.length ? '重量の根拠：アプリの履歴にこの店舗の記録がないため、本人のプロンプトの記載をもとにAIが設定。' : '重量の根拠：アプリの履歴にもプロンプトにもこの店舗の記録がないため、AIの推定です。準備セットで確認してください。') : '';
+          return [basis, it && !r.includes(it) ? it : '', r].filter(Boolean).join(' '); })(), isNew: !hasHistory(analysis, name), newReason: String(raw.newReason || '').slice(0, 200),
         atStore: (analysis.storeExercises[store] || []).includes(canonicalName(name)) || EQUIP[equipOf(name)].shared, sets, last: lastEx ? formatSets(lastEx.sets) : '', lastDate: lastEx ? lastEx.date : '' };
     }).filter(Boolean);
     if (!exercises.length) return null;
@@ -960,6 +973,6 @@
 
   const api = { ENGINE_VERSION, fitPlanToTime, normName, hasHistory, latestFor, designWarmups, STORES, PARTS, PART_LABELS, ROTATION, EQUIP, CATALOG, DEFAULT_PROFILE, DEFAULT_RATINGS, STORE_EQUIPMENT, REST, normalizeStore, storeLabel, catalogEntry, exactEntry, guessEntry, canonicalName, equipOf, kindOf, inferPart, weightKey,
     parsePain, parseFreeText, parseImport, planFromImport, extractSessions, analyze, recommendPart, prefsNormalized, profileNormalized, ratingsNormalized, storeEquipment, planSession, progressMain, orderForFlow, estimateSeconds,
-    validatePlan, aiContext, localChat, applyPreferenceChanges, applyRatings, newSession, sessionExercise, summarizeSession, compareSession, localReview, planIntent, planStats, caloriesFor, sessionRecordFields, planText, formatSets, e1rm };
+    validatePlan, aiContext, localChat, applyPreferenceChanges, applyRatings, newSession, sessionExercise, summarizeSession, compareSession, localReview, planIntent, planStats, evidenceFor, caloriesFor, sessionRecordFields, planText, formatSets, e1rm };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.WorkoutEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

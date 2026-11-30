@@ -337,3 +337,17 @@ test('plan summary is computed live from current sets; edited plans are not trim
   const short = E.fitPlanToTime(p, 45, a, {});
   assert.equal(E.planStats(short).total, after.total);
 });
+
+test('no record at this store: never claims 未実施; shows other store record and prompt excerpt', () => {
+  const a = E.analyze(confirmed, TODAY);
+  const brief = '塩田店の胸：チェストプレス 75×12、100×10、75×15。\nレッグプレスは170kg。';
+  const ev = E.evidenceFor(a, 'shioda', 'チェストプレス', brief);
+  assert.equal(ev.same, null);
+  assert.deepEqual(ev.others.map(o => [o.store, o.date]), [['honten', '2026-11-24']]);
+  assert.match(ev.prompt[0], /チェストプレス 75×12/);
+  const local = E.planSession({ store: 'shioda', part: 'chest', analysis: a, today: TODAY, minutes: 60 });
+  const v = E.validatePlan({ exercises: [{ name: 'チェストプレス', reason: '', sets: [{ type: 'main', weight: 75, reps: 12 }] }] }, local, a, {}, null, null, { brief });
+  assert.match(v.exercises[0].reason, /本人のプロンプトの記載をもとに/);
+  const v2 = E.validatePlan({ exercises: [{ name: 'チェストプレス', reason: '', sets: [{ type: 'main', weight: 75, reps: 12 }] }] }, local, a, {}, null, null, {});
+  assert.match(v2.exercises[0].reason, /AIの推定です/);
+});

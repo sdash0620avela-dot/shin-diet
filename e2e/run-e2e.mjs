@@ -324,6 +324,10 @@ const seeded = seedCloud();
   check('AI完成後は「AIコーチ作成：日時」と「AIで作り直す」ボタンを表示', /AIコーチ作成：\d+\/\d+ \d+:\d+/.test(doneText) && (await page.locator('#trainRoot .lv-bar [data-act="airedo"]').count()) === 1, doneText);
   // 店舗を変える→仮メニューを編集→AIが完成しても勝手に置き換えない
   await page.click('#trainRoot [data-act="store"][data-v="shioda"]');
+  {
+    const cards = await page.locator('#trainRoot .lv-ex').allInnerTexts(), cp = cards.find(t => /チェストプレス/.test(t) && !/インクライン/.test(t.split('\n')[0])) || '';
+    check('この店舗の記録がない種目でも「未実施」と断定せず、他店舗の実績を参考表示', !cards.some(t => /未実施/.test(t)) && (!cp || /アプリの履歴に記録なし|前回実績（塩田店）：/.test(cp)) && (!cp || /参考：本店|前回実績（塩田店）：\d/.test(cp)), cp.split('\n').slice(0, 3).join(' | '));
+  }
   check('店舗を変えると、その店舗のメニューに切り替わる', await page.evaluate(() => WorkoutUI._ui.plan.store === 'shioda') && /塩田店・胸/.test(await page.locator('#lvPlanSummary').innerText()));
   const w = page.locator('#trainRoot .lv-ex').first().locator('tr[data-si]').last().locator('[data-f="weight"]');
   await w.fill('77'); await w.dispatchEvent('change');
