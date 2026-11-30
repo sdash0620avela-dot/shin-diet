@@ -61,6 +61,7 @@ async function routeAll(context) {
     const headers = { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' };
     if (body.kind === 'server_time') return r.fulfill({ status: 200, headers, body: JSON.stringify({ server_time: new Date().toISOString() }) });
     ai.calls.push({ kind: body.kind, store: body.store, part: body.part, body });
+    if (ai.hold) await ai.hold;
     await new Promise(res => setTimeout(res, ai.mode === 'slow' ? 70000 : ai.delay));
     if (ai.mode === 'error') return r.fulfill({ status: 502, headers, body: JSON.stringify({ error: 'AIコーチでエラーが発生しました。' }) });
     r.fulfill({ status: 200, headers, body: JSON.stringify(aiOut(body)) }).catch(() => {});
@@ -323,7 +324,7 @@ const seeded = seedCloud();
   const doneText = await bar.innerText();
   check('AI完成後は「AIコーチ作成：日時」と「AIで作り直す」ボタンを表示', /AIコーチ作成：\d+\/\d+ \d+:\d+/.test(doneText) && (await page.locator('#trainRoot .lv-bar [data-act="airedo"]').count()) === 1, doneText);
   // 店舗を変える→仮メニューを編集→AIが完成しても勝手に置き換えない（AI作成中に編集する）
-  ai.delay = 6000;
+  let releasePlan; ai.hold = new Promise(resolve => { releasePlan = resolve; }); ai.delay = 100;
   await page.click('#trainRoot [data-act="store"][data-v="shioda"]');
   {
     const cards = await page.locator('#trainRoot .lv-ex').allInnerTexts(), cp = cards.find(t => /チェストプレス/.test(t) && !/インクライン/.test(t.split('\n')[0])) || '';
@@ -332,7 +333,7 @@ const seeded = seedCloud();
   check('店舗を変えると、その店舗のメニューに切り替わる', await page.evaluate(() => WorkoutUI._ui.plan.store === 'shioda') && /塩田店・胸/.test(await page.locator('#lvPlanSummary').innerText()));
   await page.waitForFunction(() => ['queued', 'loading'].includes((WorkoutUI._ui.aiState['shioda:chest:base'] || {}).state), null, { timeout: 3000 }).catch(() => {});
   const w = page.locator('#trainRoot .lv-ex').first().locator('tr[data-si]').last().locator('[data-f="weight"]');
-  await w.fill('77'); await w.dispatchEvent('change');
+  await w.fill('77'); await w.dispatchEvent('change'); releasePlan(); ai.hold = null;
   await page.waitForFunction(() => Object.keys(WorkoutUI._ui.aiPending).length > 0 || (WorkoutUI._ui.aiState['shioda:chest:base'] || {}).state === 'done', null, { timeout: 12000 }).catch(() => {});
   const kept = await page.evaluate(() => ({ src: WorkoutUI._ui.plan.source, edited: !!WorkoutUI._ui.plan.edited, pending: Object.keys(WorkoutUI._ui.aiPending) }));
   const pendText = await bar.innerText();
