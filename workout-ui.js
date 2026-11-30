@@ -123,8 +123,13 @@
     try {
       const body = await aiPost({ kind: 'workout_plan', store: target.store, part: target.part, minutes: target.minutes, fatigue: ui.fatigue, pain: ui.pain, healthNotes: s.healthNotes || '', brief: c.brief,
         context: E.aiContext(a, target.store, target.part, c.prefs, c.profile, c.ratings), baseline: target.exercises.map(e => ({ name: e.name, sets: e.sets, restSec: e.restSec, reason: e.reason })) }, TIMEOUT.plan);
-      const plan = E.validatePlan(body, target, a, c.prefs, c.profile, c.ratings);
-      if (!plan) throw new Error('AIの出力を検証できなかったため、前回実績からのメニューを使います');
+      const checked = E.validatePlan(body, target, a, c.prefs, c.profile, c.ratings);
+      if (!checked) throw new Error('AIの出力を検証できなかったため、前回実績からのメニューを使います');
+      // AIのメニューも予定時間に合わせる（短すぎる時は別の種目を追加、セットの水増しはしない）
+      const aiEst = E.planStats(checked).est;
+      const plan = E.fitPlanToTime({ ...checked, edited: false, minutes: 0 }, target.minutes, a, { prefs: c.prefs, profile: c.profile, ratings: c.ratings });
+      const fitEst = E.planStats(plan).est;
+      if (fitEst !== aiEst) plan.fixes = [...(plan.fixes || []), `AIのメニューは約${aiEst}分で予定${target.minutes}分と合わなかったため、${fitEst > aiEst ? '別の種目を追加して' : '調整して'}約${fitEst}分にしました`];
       plan.edited = false; plan.aiModel = body.model || ''; plan.aiMs = body._ms; plan.basedOnSessions = a.totalSessions; plan.basedOnLastDate = a.lastSession ? a.lastSession.date : null; plan.minutes = target.minutes;
       rememberAiMs(body._ms);
       const k2 = planKey(plan.store, plan.part), saved = coach().plans[k2];

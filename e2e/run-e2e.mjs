@@ -42,6 +42,7 @@ function dbHandle(body) {
 }
 function aiOut(body) {
   if (ai.mode === 'invalid') return { summary: 'broken', warnings: [], exercises: [{ name: '', sets: 'x' }] };
+  if (body.kind === 'workout_plan' && ai.mode === 'short') return { summary: 'AIモック（短い）', warnings: [], model: 'mock', exercises: (body.baseline || []).slice(0, 3).map(b => ({ name: b.name, sets: b.sets, restSec: b.restSec, reason: 'AI短縮', isNew: false, newReason: '' })) };
   if (body.kind === 'workout_plan') return { summary: 'AIモック', warnings: [], model: 'mock', exercises: (body.baseline || []).map(b => ({ name: b.name, sets: b.sets, restSec: b.restSec, reason: 'AI：' + String(b.reason).slice(0, 20), isNew: false, newReason: '' })) };
   if (body.kind === 'workout_chat') {
     if (/インクライン/.test(body.message)) return { reply: '評価を保存します。', proposal: null, ratings: [{ exercise: 'ベンチインクライン・ケーブルフライ', aspect: 'effect', value: 'good', note: '通常より効く' }], preferenceChanges: [] };
@@ -339,6 +340,15 @@ const seeded = seedCloud();
   await page.waitForFunction(b => WorkoutUI._ui.plan.source === 'ai' && WorkoutUI._ui.plan.createdAt !== b, before, { timeout: 9000 }).catch(() => {});
   check('「AIで作り直す」で作成中を表示し、完成したら新しいメニューに更新', /作成中/.test(redoText) && await page.evaluate(b => WorkoutUI._ui.plan.createdAt !== b, before), redoText.slice(0, 60));
   await page.screenshot({ path: join(OUT, 'v23-ai-status.png') });
+  // 報告の再現：75分を選んでもAIが短いメニュー（3種目）を返す → 予定時間に合わせて種目を追加する
+  ai.mode = 'short'; ai.delay = 300;
+  await page.click('#trainRoot [data-act="minutes"][data-v="75"]');
+  await page.click('#trainRoot .lv-bar [data-act="airedo"]');
+  await page.waitForFunction(() => WorkoutUI._ui.plan.source === 'ai' && (WorkoutUI._ui.plan.fixes || []).some(f => /予定75分/.test(f)), null, { timeout: 8000 }).catch(() => {});
+  const fitted = await page.evaluate(() => ({ n: WorkoutUI._ui.plan.exercises.length, est: WorkoutEngine.planStats(WorkoutUI._ui.plan).est, src: WorkoutUI._ui.plan.source, fix: (WorkoutUI._ui.plan.fixes || []).join(' ') }));
+  check('AIが予定時間より短いメニューを返しても、75分に合わせて別の種目を追加（セットの水増しなし）', fitted.src === 'ai' && fitted.n > 3 && fitted.est >= 65 && fitted.est <= 80 && /予定75分/.test(fitted.fix), JSON.stringify(fitted));
+  check('上の集計も75分のメニューを表示', /／予定75分/.test(await page.locator('#lvPlanSummary').innerText()) && new RegExp(`見積もり約${fitted.est}分`).test(await page.locator('#lvPlanSummary').innerText()), await page.locator('#lvPlanSummary').innerText());
+  ai.mode = 'ok';
   ai.delay = 300;
   await context.close();
 }

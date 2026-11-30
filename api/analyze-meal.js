@@ -232,7 +232,7 @@ async function workoutAi(env, body) {
     input = `筋トレ終了後の評価をしてください。集計はアプリが計算済み（再計算しない）：${cleanJson(body.summary, 3000)}\n前回比較（同店舗・同機器、ダンベルは共通）：${cleanJson(body.comparison, 4000)}\n今回の全セット：${cleanJson(body.session, 8000)}\n履歴・本人データ：${cleanJson(body.context, 12000)}\n\nevaluationは200字以内。comparisonのresult（更新・維持・予定どおり・予定未達・前回未満・初回）とnoteはアプリが予定と実績から判定済みなので、それに矛盾する評価をしない。前回より重い重量を扱えた種目を「低下」と書かない。アプリの予定どおりに実施した種目を否定しない。単純な最高重量だけでなく、同重量での回数増加、複数セットの安定性、痛み、運動密度、減量中の維持を評価。種目順や疲労の違いがあれば考慮。nextTargetsは種目ごとの次回の具体的な重量×回数（セット単位で簡潔に）。`;
     schema = workoutReviewSchema; name = 'workout_review'; maxTokens = 4000;
   } else {
-    input = `今日のメニューを設計してください。店舗：${store}／部位：${part}／時間：${minutes}分／${dayState}\n既往・注意：${String(body.healthNotes || '').slice(0, 300) || 'profile参照'}\n\n履歴・本人データ（全履歴から抽出・構造化）：${cleanJson(body.context)}\n\nアプリが前回実績から作った基準案（参考）：${cleanJson(body.baseline, 7000)}`;
+    input = `今日のメニューを設計してください。店舗：${store}／部位：${part}／時間：${minutes}分／${dayState}\n既往・注意：${String(body.healthNotes || '').slice(0, 300) || 'profile参照'}\n\n履歴・本人データ（全履歴から抽出・構造化）：${cleanJson(body.context)}\n\n予定時間を必ず守る：基準案は予定${minutes}分に合わせた種目数・セット数で作ってある。種目数・総セット数を基準案より減らさない（痛み・本人指示で減らす場合はwarningsに理由を書く）。時間が余る場合はセットを増やさず別の種目を足す。\nアプリが前回実績から作った基準案（参考）：${cleanJson(body.baseline, 7000)}`;
     schema = workoutPlanSchema; name = 'workout_plan'; effort = brief ? 'low' : 'medium';
   }
   const { response, data, model } = await openAIResponse(env, {
