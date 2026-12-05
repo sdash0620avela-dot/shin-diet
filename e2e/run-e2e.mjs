@@ -362,6 +362,25 @@ const seeded = seedCloud();
   await context.close();
 }
 {
+  // 報告の再現：前回記録のある自重種目（自重ディップス）を含む腕トレを「保存して終了」できる
+  const { context, page } = await newDevice();
+  await page.goto(BASE); await ready(page);
+  await page.evaluate(() => { const k = 'shinDiet:e2e-owner:records'; const r = JSON.parse(localStorage.getItem(k) || '[]');
+    r.push({ date: '2026-11-01', updatedAt: new Date().toISOString(), workoutSessions: [{ id: 'dip-prev', status: 'finished', store: 'shioda', part: 'arms', startedAt: '2026-11-01T08:00:00Z', finishedAt: '2026-11-01T09:00:00Z', exercises: [{ name: '自重ディップス', sets: [{ type: 'main', weight: null, reps: 12, done: true }, { type: 'main', weight: null, reps: 12, done: true }] }] }] });
+    localStorage.setItem(k, JSON.stringify(r)); });
+  await page.click('#trainRoot [data-act="store"][data-v="shioda"]'); await page.click('#trainRoot [data-act="part"][data-v="arms"]'); await page.locator('#trainRoot .lv-ex').first().waitFor();
+  await page.click('#trainRoot [data-act="start"]'); await page.locator('.lv-live-head').waitFor();
+  await page.evaluate(() => { const k = 'shinDiet:e2e-owner:workoutactive'; const s = JSON.parse(localStorage.getItem(k));
+    s.exercises.push({ id: 'dip', name: '自重ディップス', part: 'arms', equip: 'bodyweight', restSec: 90, reason: '', last: '', isNew: false, sets: [{ id: 'd1', type: 'main', plannedWeight: null, plannedReps: 12, weight: null, reps: 12, done: true }, { id: 'd2', type: 'main', plannedWeight: null, plannedReps: 12, weight: null, reps: 13, done: true }] });
+    s.exercises.forEach(e => e.sets.forEach(x => { x.done = true; x.doneAt = new Date().toISOString(); if (x.weight === null && e.equip !== 'bodyweight') x.weight = 20; }));
+    localStorage.setItem(k, JSON.stringify(s)); WorkoutUI.render(); });
+  await page.click('[data-act="finish"]'); await page.click('[data-act="ffatigue"][data-v="1"]'); await page.click('[data-act="save"]');
+  await page.locator('.lv-stats').waitFor({ timeout: 5000 }).catch(() => {});
+  const dipRow = (await page.locator('.lv-cmp', { hasText: '自重ディップス' }).allInnerTexts()).join(' ');
+  check('前回記録のある自重種目（自重ディップス）を含んでも「保存して終了」で保存できる', (await page.locator('.lv-stats').count()) === 1 && !(await page.evaluate(() => localStorage.getItem('shinDiet:e2e-owner:workoutactive'))) && /更新/.test(dipRow) && /自重で12回 → 13回/.test(dipRow), dipRow.replace(/\s+/g, ' ').slice(0, 120));
+  await context.close();
+}
+{
   // エラー耐性：AI遅延・AI出力不正・クラウド同期失敗・履歴不足
   ai.mode = 'slow';
   const user = { id: 'e2e-new', email: 'n@example.test' };

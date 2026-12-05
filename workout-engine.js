@@ -914,7 +914,7 @@
    * 5) 予定がない（手入力の種目など）で前回を下回る → 「前回未満」 */
   const fmtSet = s => `${s.weight ?? '自重'}×${s.reps}`;
   const topOf = list => list.reduce((b, s) => !b || (s.weight || 0) > (b.weight || 0) || ((s.weight || 0) === (b.weight || 0) && s.reps > b.reps) ? s : b, null);
-  const bestAt = (list, w) => list.filter(s => s.weight === w).reduce((b, s) => !b || s.reps > b.reps ? s : b, null);
+  const bestAt = (list, w) => list.filter(s => (s.weight || 0) === (w || 0)).reduce((b, s) => !b || s.reps > b.reps ? s : b, null);
   // 予定（本セット）が前回実績と比べてどういう意図か。下げる・据え置く場合は理由を必ず文章にする
   function planIntent(prevMain, plannedMain, reason) {
     const prev = (prevMain || []).filter(s => s && s.reps), plan = (plannedMain || []).filter(s => s && s.reps);
@@ -946,9 +946,9 @@
       if (cw > pw) return { ...row, result: '更新', detail: `重量更新：前回最大${fmtSet(pt)} → 今回${fmtSet(ct)}`, note: intent };
       if (cw === pw) {
         const a = bestAt(prev, pw), b = bestAt(cur, cw);
-        if (b.reps > a.reps) return { ...row, result: '更新', detail: `回数更新：${pw}kgで${a.reps}回 → ${b.reps}回`, note: intent };
-        if (b.reps === a.reps) return { ...row, result: '維持', detail: `${pw}kgで前回と同じ${b.reps}回`, note: intent };
-        const lower = `${pw}kgで前回${a.reps}回 → 今回${b.reps}回`;
+        if (b.reps > a.reps) return { ...row, result: '更新', detail: `回数更新：${pw ? pw + 'kg' : '自重'}で${a.reps}回 → ${b.reps}回`, note: intent };
+        if (b.reps === a.reps) return { ...row, result: '維持', detail: `${pw ? pw + 'kg' : '自重'}で前回と同じ${b.reps}回`, note: intent };
+        const lower = `${pw ? pw + 'kg' : '自重'}で前回${a.reps}回 → 今回${b.reps}回`;
         if (metPlan) return { ...row, result: '予定どおり', detail: `予定の重量・回数を達成（${lower}）`, note: intent || '予定どおりに実施しました。' };
         return { ...row, result: plannedSets.length ? '予定未達' : '前回未満', detail: lower, note: intent };
       }

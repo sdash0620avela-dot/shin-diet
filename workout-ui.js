@@ -221,9 +221,10 @@
       s.finishedAt = appNowIso(); s.status = 'finished';
       s.fatigue = ui.finishFatigue ?? s.fatigue; s.pain = ($('lvPain') || {}).value ?? s.pain; s.feedback = { ...(s.feedback || {}), note: ($('lvNote') || {}).value || '' };
       s.summary = E.summarizeSession(s, body);
-      s.comparison = E.compareSession(s, before);
+      // 比較で問題が起きても、記録の保存は止めない
+      try { s.comparison = E.compareSession(s, before); } catch (err) { s.comparison = []; console.error('比較の計算に失敗', err); }
       if (!s.summary.totalSets && !confirm('完了したセットがありません。中止として記録しますか？')) { s.status = 'active'; s.finishedAt = null; return; }
-      persistFinished(s);
+      try { persistFinished(s); } catch (err) { s.status = 'active'; s.finishedAt = null; toast('保存できませんでした（端末の保存領域）。記録は実施中のまま残っています。'); console.error(err); return; }
       clearActive(s.id);
       stopRest();
       ui.finishing = false; ui.part = ''; ui.plan = null; ui.fatigue = null; ui.pain = '';

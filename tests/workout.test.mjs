@@ -372,3 +372,14 @@ test('背中75分・90分でワイドと汎用プルダウンが重ならない'
     assert.ok(names.filter(n=>/プルダウン|チンニング/.test(n)).length<=3);
   }
 });
+
+test('bodyweight exercise with a previous record compares without crashing (save must not stop)', () => {
+  const rec = (date, reps) => ({ date, workoutSessions: [{ id: date, status: 'finished', store: 'shioda', part: 'arms', startedAt: date + 'T08:00:00Z', finishedAt: date + 'T09:00:00Z', exercises: [{ name: '自重ディップス', sets: reps.map(r => ({ type: 'main', weight: null, reps: r, done: true })) }] }] });
+  const before = E.analyze([rec('2026-12-01', [12, 12])], '2026-12-05');
+  const mk2 = r => ({ type: 'main', weight: null, reps: r, plannedWeight: null, plannedReps: 12, done: true });
+  const [r] = E.compareSession({ store: 'shioda', exercises: [{ name: '自重ディップス', reason: '', sets: [mk2(12), mk2(13)] }] }, before);
+  assert.equal(r.result, '更新');
+  assert.match(r.detail, /自重で12回 → 13回/);
+  const [same] = E.compareSession({ store: 'shioda', exercises: [{ name: '自重ディップス', reason: '', sets: [mk2(12), mk2(12)] }] }, before);
+  assert.equal(same.result, '維持');
+});
