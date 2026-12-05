@@ -351,3 +351,24 @@ test('no record at this store: never claims 未実施; shows other store record 
   const v2 = E.validatePlan({ exercises: [{ name: 'チェストプレス', reason: '', sets: [{ type: 'main', weight: 75, reps: 12 }] }] }, local, a, {}, null, null, {});
   assert.match(v2.exercises[0].reason, /AIの推定です/);
 });
+
+test('破損名を除外して理由を残し、実績から時間を補う', () => {
+  const a = E.analyze(confirmed, TODAY);
+  const base = E.planSession({store:'shioda', part:'back', analysis:a, today:TODAY});
+  const invalid = ['「6', '', '123'].map(name => ({name, sets:[]}));
+  const checked = E.validatePlan({exercises:[...invalid,...base.exercises.slice(0,3)]}, base, a);
+  assert.equal(checked.fixes.filter(x=>x.includes('特定できない')).length,3);
+  const plan = E.fitPlanToTime(checked,75,a,{});
+  assert.ok(plan.exercises.length>3);
+  assert.ok(!plan.exercises.some(e=>invalid.some(i=>i.name===e.name)));
+});
+test('背中75分・90分でワイドと汎用プルダウンが重ならない', () => {
+  const a = E.analyze(confirmed,TODAY);
+  for(const minutes of [75,90]){
+    const base=E.planSession({store:'shioda',part:'back',minutes,analysis:a,today:TODAY});
+    const plan=E.fitPlanToTime(base,minutes,a,{});
+    const names=plan.exercises.map(e=>e.name);
+    assert.ok(!(names.includes('ラットプルダウン') && names.includes('ラットプルダウン・ワイド')));
+    assert.ok(names.filter(n=>/プルダウン|チンニング/.test(n)).length<=3);
+  }
+});

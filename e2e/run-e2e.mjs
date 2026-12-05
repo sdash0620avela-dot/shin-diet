@@ -42,7 +42,7 @@ function dbHandle(body) {
 }
 function aiOut(body) {
   if (ai.mode === 'invalid') return { summary: 'broken', warnings: [], exercises: [{ name: '', sets: 'x' }] };
-  if (body.kind === 'workout_plan' && ai.mode === 'short') return { summary: 'AIモック（短い）', warnings: [], model: 'mock', exercises: (body.baseline || []).slice(0, 3).map(b => ({ name: b.name, sets: b.sets, restSec: b.restSec, reason: 'AI短縮', isNew: false, newReason: '' })) };
+  if (body.kind === 'workout_plan' && ai.mode === 'short') return { summary: 'AIモック（短い）', warnings: [], model: 'mock', exercises: [...(body.baseline || []).slice(0, 3).map(b => ({ name: b.name, sets: b.sets, restSec: b.restSec, reason: 'AI短縮', isNew: false, newReason: '' })), ...['「6', '', '123'].map(name => ({name, sets:[]}))] };
   if (body.kind === 'workout_plan') return { summary: 'AIモック', warnings: [], model: 'mock', exercises: (body.baseline || []).map(b => ({ name: b.name, sets: b.sets, restSec: b.restSec, reason: 'AI：' + String(b.reason).slice(0, 20), isNew: false, newReason: '' })) };
   if (body.kind === 'workout_chat') {
     if (/インクライン/.test(body.message)) return { reply: '評価を保存します。', proposal: null, ratings: [{ exercise: 'ベンチインクライン・ケーブルフライ', aspect: 'effect', value: 'good', note: '通常より効く' }], preferenceChanges: [] };
@@ -61,6 +61,7 @@ async function routeAll(context) {
     const headers = { 'Access-Control-Allow-Origin': '*', 'Content-Type': 'application/json' };
     if (body.kind === 'server_time') return r.fulfill({ status: 200, headers, body: JSON.stringify({ server_time: new Date().toISOString() }) });
     ai.calls.push({ kind: body.kind, store: body.store, part: body.part, body });
+    if (ai.hold) await ai.hold;
     await new Promise(res => setTimeout(res, ai.mode === 'slow' ? 70000 : ai.delay));
     if (ai.mode === 'error') return r.fulfill({ status: 502, headers, body: JSON.stringify({ error: 'AIコーチでエラーが発生しました。' }) });
     r.fulfill({ status: 200, headers, body: JSON.stringify(aiOut(body)) }).catch(() => {});
@@ -77,7 +78,7 @@ function seedCloud() {
 /* ---------- 補助 ---------- */
 const results = [], timings = {};
 const check = (name, ok, detail = '') => { results.push({ name, ok: !!ok, detail }); console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? ' — ' + detail : ''}`); };
-const browser = await chromium.launch();
+const browser = await chromium.launch(process.env.CHROMIUM_PATH ? {executablePath:process.env.CHROMIUM_PATH} : {});
 async function newDevice({ sw = false, user = USER, consent = true } = {}) {
   const context = await browser.newContext({ ...devices['iPhone 13'], serviceWorkers: sw ? 'allow' : 'block', locale: 'ja-JP', timezoneId: 'Asia/Tokyo' });
   await routeAll(context);
@@ -323,16 +324,16 @@ const seeded = seedCloud();
   const doneText = await bar.innerText();
   check('AI完成後は「AIコーチ作成：日時」と「AIで作り直す」ボタンを表示', /AIコーチ作成：\d+\/\d+ \d+:\d+/.test(doneText) && (await page.locator('#trainRoot .lv-bar [data-act="airedo"]').count()) === 1, doneText);
   // 店舗を変える→仮メニューを編集→AIが完成しても勝手に置き換えない（AI作成中に編集する）
-  ai.delay = 6000;
+  let releasePlan; ai.hold = new Promise(resolve => { releasePlan = resolve; }); ai.delay = 100;
   await page.click('#trainRoot [data-act="store"][data-v="shioda"]');
   {
     const cards = await page.locator('#trainRoot .lv-ex').allInnerTexts(), cp = cards.find(t => /チェストプレス/.test(t) && !/インクライン/.test(t.split('\n')[0])) || '';
-    check('この店舗の記録がない種目でも「未実施」と断定せず、他店舗の実績を参考表示', !cards.some(t => /未実施/.test(t)) && (!cp || /アプリの履歴に記録なし|前回実績（塩田店）：/.test(cp)) && (!cp || /参考：本店|前回実績（塩田店）：\d/.test(cp)), cp.split('\n').slice(0, 3).join(' | '));
+    check('この店舗の記録がない種目でも「未実施」と断定せず、他店舗の実績を参考表示', !cards.some(t => /未実施/.test(t)) && (!cp || /この種目の記録はまだありません|前回：|前回実績（塩田店）：/.test(cp)) && (!cp || /参考：本店|前回実績（塩田店）：\d/.test(cp)), cp.split('\n').slice(0, 3).join(' | '));
   }
   check('店舗を変えると、その店舗のメニューに切り替わる', await page.evaluate(() => WorkoutUI._ui.plan.store === 'shioda') && /塩田店・胸/.test(await page.locator('#lvPlanSummary').innerText()));
   await page.waitForFunction(() => ['queued', 'loading'].includes((WorkoutUI._ui.aiState['shioda:chest:base'] || {}).state), null, { timeout: 3000 }).catch(() => {});
   const w = page.locator('#trainRoot .lv-ex').first().locator('tr[data-si]').last().locator('[data-f="weight"]');
-  await w.fill('77'); await w.dispatchEvent('change');
+  await w.fill('77'); await w.dispatchEvent('change'); releasePlan(); ai.hold = null;
   await page.waitForFunction(() => Object.keys(WorkoutUI._ui.aiPending).length > 0 || (WorkoutUI._ui.aiState['shioda:chest:base'] || {}).state === 'done', null, { timeout: 12000 }).catch(() => {});
   const kept = await page.evaluate(() => ({ src: WorkoutUI._ui.plan.source, edited: !!WorkoutUI._ui.plan.edited, pending: Object.keys(WorkoutUI._ui.aiPending) }));
   const pendText = await bar.innerText();
@@ -354,6 +355,7 @@ const seeded = seedCloud();
   await page.waitForFunction(() => WorkoutUI._ui.plan.source === 'ai' && (WorkoutUI._ui.plan.fixes || []).some(f => /予定75分/.test(f)), null, { timeout: 8000 }).catch(() => {});
   const fitted = await page.evaluate(() => ({ n: WorkoutUI._ui.plan.exercises.length, est: WorkoutEngine.planStats(WorkoutUI._ui.plan).est, src: WorkoutUI._ui.plan.source, fix: (WorkoutUI._ui.plan.fixes || []).join(' ') }));
   check('AIが予定時間より短いメニューを返しても、75分に合わせて別の種目を追加（セットの水増しなし）', fitted.src === 'ai' && fitted.n > 3 && fitted.est >= 65 && fitted.est <= 80 && /予定75分/.test(fitted.fix), JSON.stringify(fitted));
+  check('破損したAI種目を除外し補足を表示', fitted.fix.includes('特定できない') && !(await page.locator('.lv-ex-title').allTextContents()).some(t => /「6|123/.test(t)));
   check('上の集計も75分のメニューを表示', /／予定75分/.test(await page.locator('#lvPlanSummary').innerText()) && new RegExp(`見積もり約${fitted.est}分`).test(await page.locator('#lvPlanSummary').innerText()), await page.locator('#lvPlanSummary').innerText());
   ai.mode = 'ok';
   ai.delay = 300;

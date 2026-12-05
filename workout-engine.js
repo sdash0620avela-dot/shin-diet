@@ -566,14 +566,38 @@
     return { exercises: ex.length, total, warm, main: total - warm, est, minutes: m, over: m ? est - m : 0,
       text: `${storeLabel(plan.store)}・${PARTS[plan.part] || ''}｜${ex.length}種目・${total}セット（準備${warm}・本${total - warm}）｜見積もり約${est}分${m ? `／予定${m}分` : ''}` };
   }
+  function variantKey(name) {
+    const n = canonicalName(name);
+    return n === 'ラットプルダウン' ? 'ラットプルダウン・ワイド' : n;
+  }
+  function movement(name) {
+    const n = canonicalName(name);
+    if (/プルオーバー|ストレートアーム/.test(n)) return 'pullover';
+    if (/リアデルト|リアレイズ/.test(n)) return 'rear';
+    if (/プルダウン|チンニング|懸垂/.test(n)) return 'vertical';
+    return (exactEntry(n) || guessEntry(n))?.moves?.[0] || n;
+  }
   function fitPlanToTime(plan, minutes, analysis, ctxIn) {
     const c = ctxIn || {}, store = plan.store, part = plan.part;
     const prefs = prefsNormalized(c.prefs), profile = profileNormalized(c.profile), ratings = ratingsNormalized(c.ratings), eqp = storeEquipment(store, c.prefs);
     const ctx = { excluded: new Set([...(profile.excluded || []), ...prefs.avoid].map(canonicalName)), missing: new Set(eqp.missing.map(canonicalName)), ratings };
-    const exercises = (plan.exercises || []).map(e => ({ ...e, sets: e.sets.map(x => ({ ...x })) }));
+    let exercises = (plan.exercises || []).map(e => ({ ...e, sets: e.sets.map(x => ({ ...x })) }));
     // 本人が編集したメニューは、時間を変えない限り自動で増減しない（削除した種目を戻さない）
     if (plan.edited && plan.minutes === minutes) return { ...plan, exercises };
     const removed = new Set((plan.removed || []).map(canonicalName));
+    const fixes = [...(plan.fixes || [])];
+    const verticalLimit = Math.max(2, ...analysis.sessions.filter(s => s.part === part && s.store === store).map(s =>
+      new Set(s.exercises.filter(e => e.sets.length && movement(e.name) === 'vertical').map(e => variantKey(e.name))).size));
+    const conflicts = (name, list) => list.some(e => variantKey(e.name) === variantKey(name)) ||
+      (movement(name) === 'vertical' && list.filter(e => movement(e.name) === 'vertical').length >= verticalLimit);
+    if (!plan.edited) {
+      const kept = [];
+      for (const e of exercises) {
+        if (conflicts(e.name, kept)) fixes.push(e.name + '：同じ種目・縦引きの重複を整理しました');
+        else kept.push(e);
+      }
+      exercises = kept;
+    }
     const budget = minutes * 60;
     let secs = estimateSeconds(exercises);
     // 本人が編集したメニューは、時間を短くしても本人が足したセット・種目を自動で削らない（超過は画面に表示）
@@ -594,7 +618,11 @@
       const cands = [...new Set([...past, ...DEFAULT_TEMPLATES[part], ...catalog].map(canonicalName))]
         .filter(n => pastSet.has(n) || !((exactEntry(n) || guessEntry(n) || {}).moves || []).some(m => avoidMoves.has(m)))
         .filter(n => !inPlan.has(n) && !removed.has(n) && !exerciseExcluded(n, ctx) && painHit(n, c.pain || {}) < 6 && !(ratingFor(n, ratings, 'priority') || {}).value?.match(/low|exclude/) && (ratingFor(n, ratings, 'effect') || {}).value !== 'low');
-      for (const n of cands) {
+      while (cands.length) {
+        const used = new Set(exercises.map(e => movement(e.name)));
+        cands.sort((a,b) => Number(pastSet.has(b)) - Number(pastSet.has(a)) || Number(used.has(movement(a))) - Number(used.has(movement(b))));
+        const n = cands.shift();
+        if (conflicts(n, exercises) || [...removed].some(r => variantKey(r) === variantKey(n))) continue;
         if (budget - secs <= 8 * 60) break;
         const ref = latestFor(analysis, store, n), lx = ref.exposure, entry = exactEntry(n) || guessEntry(n);
         const mains = lx ? progressMain(lx.main, n, ref.stat, { hold: (c.fatigue || 0) >= 4 }).sets : Array.from({ length: 3 }, () => ({ type: 'main', weight: null, reps: entry ? entry.reps[0] : 12 }));
@@ -608,7 +636,7 @@
     const ordered = orderForFlow(exercises, store, c.prefs);
     const total = ordered.reduce((a, e) => a + e.sets.length, 0), main = ordered.reduce((a, e) => a + e.sets.filter(x => x.type === 'main').length, 0);
     const est = Math.round(estimateSeconds(ordered) / 60);
-    return { ...plan, minutes, removed: [...removed], exercises: ordered, estMinutes: est, summary: `${storeLabel(store)}・${PARTS[part]}｜${ordered.length}種目・${total}セット（本${main}）｜約${est}分` };
+    return { ...plan, fixes, minutes, removed: [...removed], exercises: ordered, estMinutes: est, summary: `${storeLabel(store)}・${PARTS[part]}｜${ordered.length}種目・${total}セット（本${main}）｜約${est}分` };
   }
 
   function planSession(opts) {
@@ -704,8 +732,11 @@
     const ctx = { excluded: new Set([...(prof.excluded || []), ...p.avoid].map(canonicalName)), missing: new Set(eqp.missing.map(canonicalName)), ratings: rt };
     const fixes = [];
     const exercises = ai.exercises.slice(0, 12).map(raw => {
-      const name = String(raw.name || '').trim().slice(0, 40);
-      if (!name) return null;
+      const input = String(raw?.name || '').trim();
+      const name = canonicalName(input);
+      if (name.length <= 2 || !/[\p{L}]/u.test(name) || !(exactEntry(name) || hasHistory(analysis, name))) {
+        fixes.push((input.slice(0,40) || '空の種目名') + '：種目を特定できないため除外しました'); return null;
+      }
       if (exerciseExcluded(name, ctx)) { fixes.push(`${name}は除外・設備なしのため外しました`); return null; }
       const refL = latestFor(analysis, store, name), stat = refL.stat && refL.exposure ? { ...refL.stat, last: refL.exposure } : refL.stat;
       let sets = (Array.isArray(raw.sets) ? raw.sets : []).slice(0, 12).map(s => {
