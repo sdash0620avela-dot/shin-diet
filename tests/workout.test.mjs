@@ -383,3 +383,24 @@ test('bodyweight exercise with a previous record compares without crashing (save
   const [same] = E.compareSession({ store: 'shioda', exercises: [{ name: '自重ディップス', reason: '', sets: [mk2(12), mk2(12)] }] }, before);
   assert.equal(same.result, '維持');
 });
+
+test('user report 12/6: same exercise under different wording is not added twice (久しぶりに〜片手 / 〜片側)', () => {
+  const S = (t, w, r) => ({ type: t, weight: w, reps: r, done: true });
+  const recs = [
+    { date: '2026-11-25', workoutSessions: [{ id: 'a', status: 'finished', store: 'shioda', part: 'chest', startedAt: '2026-11-25T08:00:00Z', finishedAt: '2026-11-25T09:00:00Z', exercises: [{ name: '久しぶりにインクラインDB片手', sets: [S('main', 40, 10)] }] }] },
+    { date: '2026-11-30', workoutSessions: [{ id: 'b', status: 'finished', store: 'shioda', part: 'chest', startedAt: '2026-11-30T08:00:00Z', finishedAt: '2026-11-30T09:10:00Z', exercises: [
+      { name: 'ベンチプレス', sets: [S('main', 60, 10), S('main', 80, 10)] }, { name: 'インクラインDBプレス', sets: [S('main', 30, 12), S('main', 40, 9)] },
+      { name: 'ISOデクライン片側', sets: [S('main', 50, 12), S('main', 60, 8)] }, { name: 'ペックフライ', sets: [S('main', 100, 12)] }, { name: 'チェストプレス', sets: [S('main', 100, 12)] },
+      { name: '片手横向きチェストプレス', sets: [S('main', 30, 10)] }] }] }];
+  const a = E.analyze(recs, '2026-12-06');
+  for (const m of [45, 60, 75, 90]) {
+    const names = E.planSession({ store: 'shioda', part: 'chest', analysis: a, today: '2026-12-06', minutes: m }).exercises.map(e => e.name);
+    assert.ok(!(names.includes('ISOデクライン片側') && names.includes('ISOデクラインプレス')), `${m}分: ${names}`);
+    assert.ok(!(names.includes('インクラインDBプレス') && names.includes('久しぶりにインクラインDB片手')), `${m}分: ${names}`);
+  }
+  // AIが両方の言い方を返しても、時間合わせの段階で片方にする
+  const local = E.planSession({ store: 'shioda', part: 'chest', analysis: a, today: '2026-12-06', minutes: 75 });
+  const both = { ...local, edited: false, minutes: 0, exercises: [...local.exercises, { ...local.exercises.find(e => e.name === 'ISOデクライン片側'), name: 'ISOデクラインプレス', id: 'x' }] };
+  const fitted = E.fitPlanToTime(both, 75, a, {}).exercises.map(e => e.name);
+  assert.equal(fitted.filter(n => /ISOデクライン/.test(n)).length, 1, String(fitted));
+});

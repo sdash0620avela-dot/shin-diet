@@ -540,7 +540,7 @@
     const entry = exactEntry(n), keys = [...new Set([n, normName(name), ...((entry && entry.aliases) || [])].map(x => normName(x).toLowerCase()).filter(x => x.length >= 3))];
     const lines = String(brief || '').split(/[\n。]/).map(x => x.trim()).filter(x => x.length >= 4 && keys.some(k => normName(x).toLowerCase().includes(k)));
     const label = storeLabel(store).replace('店', '');
-    const prompt = lines.sort((a, b) => (+b.includes(label)) - (+a.includes(label)) || (+/\d+\s*[×xX*]\s*\d+/.test(b)) - (+/\d+\s*[×xX*]\s*\d+/.test(a))).slice(0, 2).map(x => x.length > 90 ? x.slice(0, 90) + '…' : x);
+    const prompt = [...new Set(lines)].sort((a, b) => (+b.includes(label)) - (+a.includes(label)) || (+/\d+\s*[×xX*]\s*\d+/.test(b)) - (+/\d+\s*[×xX*]\s*\d+/.test(a))).slice(0, 2).map(x => x.length > 90 ? x.slice(0, 90) + '…' : x);
     return { same: ref.exposure ? { date: ref.exposure.date, sets: formatSets(ref.exposure.sets), unknownStore: !ref.exposure.store } : null, others, prompt, shared: !!(EQUIP[equipOf(name)] || {}).shared };
   }
   // 準備セットの設計（spec 6-4）：前回の準備セットを優先。なければ主力（複合種目・その部位の最初の2種目）にだけ、本セットの重さに応じて入れる
@@ -566,8 +566,14 @@
     return { exercises: ex.length, total, warm, main: total - warm, est, minutes: m, over: m ? est - m : 0,
       text: `${storeLabel(plan.store)}・${PARTS[plan.part] || ''}｜${ex.length}種目・${total}セット（準備${warm}・本${total - warm}）｜見積もり約${est}分${m ? `／予定${m}分` : ''}` };
   }
+  // 同じ種目の言い方違い（「久しぶりに」「片手」「片側」など）を同じ種目として扱う。自動追加の重複防止に使う
   function variantKey(name) {
-    const n = canonicalName(name);
+    let n = canonicalName(name);
+    if (!exactEntry(n)) {
+      const stripped = normName(name).replace(/^(久しぶりに|久々に|久しぶり|久々)/, '').replace(/[(（]?(片手|片側|片腕|ワンアーム)[)）]?$/, '');
+      const hit = exactEntry(stripped) || exactEntry(stripped + 'プレス');
+      if (hit) n = hit.name;
+    }
     return n === 'ラットプルダウン' ? 'ラットプルダウン・ワイド' : n;
   }
   function movement(name) {

@@ -328,7 +328,7 @@ const seeded = seedCloud();
   await page.click('#trainRoot [data-act="store"][data-v="shioda"]');
   {
     const cards = await page.locator('#trainRoot .lv-ex').allInnerTexts(), cp = cards.find(t => /チェストプレス/.test(t) && !/インクライン/.test(t.split('\n')[0])) || '';
-    check('この店舗の記録がない種目でも「未実施」と断定せず、他店舗の実績を参考表示', !cards.some(t => /未実施/.test(t)) && (!cp || /この種目の記録はまだありません|前回：|前回実績（塩田店）：/.test(cp)) && (!cp || /参考：本店|前回実績（塩田店）：\d/.test(cp)), cp.split('\n').slice(0, 3).join(' | '));
+    check('この店舗の記録がない種目でも「未実施」と断定せず、他店舗の実績を参考表示', !cards.some(t => /未実施/.test(t)) && (!cp || /アプリにこの店舗の記録なし|前回：/.test(cp)) && !(/参考：|プロンプトの記載/.test(cp) && /記録はまだありません/.test(cp)) && (!cp || /参考：本店|前回実績（塩田店）：\d/.test(cp)), cp.split('\n').slice(0, 3).join(' | '));
   }
   check('店舗を変えると、その店舗のメニューに切り替わる', await page.evaluate(() => WorkoutUI._ui.plan.store === 'shioda') && /塩田店・胸/.test(await page.locator('#lvPlanSummary').innerText()));
   await page.waitForFunction(() => ['queued', 'loading'].includes((WorkoutUI._ui.aiState['shioda:chest:base'] || {}).state), null, { timeout: 3000 }).catch(() => {});

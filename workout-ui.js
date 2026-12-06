@@ -335,7 +335,10 @@
     const active = readActive(), store = (active || ui.plan || {}).store || ui.store;
     let ev; try { ev = E.evidenceFor(analysis(), store, e.name, coach().brief); } catch (err) { ev = null; }
     if (!ev) return `<div class="lv-last">前回実績：${e.last ? h(e.last) : '—'}</div>`;
-    const main = ev.same ? `前回：${md(ev.same.date)} ${ev.same.unknownStore ? '店舗未記録' : h(E.storeLabel(ev.same.store || store))} ${h(ev.same.sets)}` : 'この種目の記録はまだありません（準備セットで重さを決めてください）';
+    // 他店舗・プロンプトに記録がある時に「記録はまだありません」とは書かない
+    const main = ev.same ? `前回：${md(ev.same.date)} ${ev.same.unknownStore ? '店舗未記録' : h(E.storeLabel(ev.same.store || store))} ${h(ev.same.sets)}`
+      : ev.others.length || ev.prompt.length ? `前回（${h(E.storeLabel(store))}）：アプリにこの店舗の記録なし。下の記録を参考に、準備セットで重さを決めてください`
+      : 'この種目の記録はまだありません（準備セットで重さを決めてください）';
     const other = !ev.same && ev.others.length ? `<div class="lv-muted small">参考：${ev.others.map(o => `${h(E.storeLabel(o.store))} ${md(o.date)} ${h(o.sets)}`).join('／')}（店舗・機器が違うため重量は換算していません）</div>` : '';
     const prompt = !ev.same && ev.prompt.length ? `<div class="lv-muted small">プロンプトの記載：${ev.prompt.map(h).join('／')}</div>` : '';
 
