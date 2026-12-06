@@ -315,6 +315,7 @@ const seeded = seedCloud();
   ai.mode = 'ok'; ai.delay = 2500;
   const { context, page } = await newDevice();
   await page.goto(BASE); await ready(page);
+  await page.click('#trainRoot [data-act="store"][data-v="honten"]'); // 前のテストの最終店舗に左右されないよう本店から始める
   await page.click('#trainRoot [data-act="part"][data-v="chest"]');
   const bar = page.locator('#trainRoot .lv-bar [data-lv-status]');
   await page.waitForFunction(() => /作成中/.test(document.querySelector('#trainRoot .lv-bar [data-lv-status]').textContent), null, { timeout: 5000 }).catch(() => {});
@@ -325,6 +326,9 @@ const seeded = seedCloud();
   check('AI完成後は「AIコーチ作成：日時」と「AIで作り直す」ボタンを表示', /AIコーチ作成：\d+\/\d+ \d+:\d+/.test(doneText) && (await page.locator('#trainRoot .lv-bar [data-act="airedo"]').count()) === 1, doneText);
   // 店舗を変える→仮メニューを編集→AIが完成しても勝手に置き換えない（AI作成中に編集する）
   let releasePlan; ai.hold = new Promise(resolve => { releasePlan = resolve; }); ai.delay = 100;
+  // 前提をそろえる：塩田店・胸の保存済みメニューを消してから切り替える（端末と仮想クラウドの両方）
+  { const prof = cloud.diet_profiles.get(USER.id); if (prof && prof.settings.workoutCoach && prof.settings.workoutCoach.plans) delete prof.settings.workoutCoach.plans['shioda:chest']; }
+  await page.evaluate(() => { const k = 'shinDiet:e2e-owner:settings'; const s = JSON.parse(localStorage.getItem(k) || '{}'); if (s.workoutCoach && s.workoutCoach.plans) delete s.workoutCoach.plans['shioda:chest']; localStorage.setItem(k, JSON.stringify(s)); });
   await page.click('#trainRoot [data-act="store"][data-v="shioda"]');
   {
     const cards = await page.locator('#trainRoot .lv-ex').allInnerTexts(), cp = cards.find(t => /チェストプレス/.test(t) && !/インクライン/.test(t.split('\n')[0])) || '';
@@ -332,12 +336,13 @@ const seeded = seedCloud();
   }
   check('店舗を変えると、その店舗のメニューに切り替わる', await page.evaluate(() => WorkoutUI._ui.plan.store === 'shioda') && /塩田店・胸/.test(await page.locator('#lvPlanSummary').innerText()));
   await page.waitForFunction(() => ['queued', 'loading'].includes((WorkoutUI._ui.aiState['shioda:chest:base'] || {}).state), null, { timeout: 3000 }).catch(() => {});
+  const atSwitch = await page.evaluate(() => ({ src: WorkoutUI._ui.plan.source, st: (WorkoutUI._ui.aiState['shioda:chest:base'] || {}).state || '' }));
   const w = page.locator('#trainRoot .lv-ex').first().locator('tr[data-si]').last().locator('[data-f="weight"]');
   await w.fill('77'); await w.dispatchEvent('change'); releasePlan(); ai.hold = null;
   await page.waitForFunction(() => Object.keys(WorkoutUI._ui.aiPending).length > 0 || (WorkoutUI._ui.aiState['shioda:chest:base'] || {}).state === 'done', null, { timeout: 12000 }).catch(() => {});
   const kept = await page.evaluate(() => ({ src: WorkoutUI._ui.plan.source, edited: !!WorkoutUI._ui.plan.edited, pending: Object.keys(WorkoutUI._ui.aiPending) }));
   const pendText = await bar.innerText();
-  check('編集したメニューはAIが完成しても勝手に置き換えず、「切り替える／今のまま」を選べる', kept.edited && kept.src === 'local' && kept.pending.includes('shioda:chest') && /新しいメニューができました/.test(pendText), JSON.stringify(kept));
+  check('編集したメニューはAIが完成しても勝手に置き換えず、「切り替える／今のまま」を選べる', kept.edited && kept.src === 'local' && kept.pending.includes('shioda:chest') && /新しいメニューができました/.test(pendText), JSON.stringify({ atSwitch, ...kept }));
   ai.delay = 2500;
   await page.click('#trainRoot .lv-bar [data-act="aiswitch"]');
   check('「AIのメニューに切り替える」で切り替わる', await page.evaluate(() => WorkoutUI._ui.plan.source === 'ai' && !WorkoutUI._ui.plan.edited));
