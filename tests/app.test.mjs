@@ -797,10 +797,10 @@ test('v20.3 reduces simple photo recording to one confirmed save', () => {
 });
 
 test('v23.0 is the workout-only AI Life Navi app', () => {
-  assert.match(html,/<title>AI Life Navi v24\.9 筋トレ専用AIコーチ<\/title>/);
-  assert.match(html,/const APP_VERSION='24\.9'/);
-  assert.match(serviceWorker,/ai-life-navi-v24-9/);
-  assert.match(serviceWorker,/version:'24\.9'/);
+  assert.match(html,/<title>AI Life Navi v25\.0 筋トレ専用AIコーチ<\/title>/);
+  assert.match(html,/const APP_VERSION='25\.0'/);
+  assert.match(serviceWorker,/ai-life-navi-v25-0/);
+  assert.match(serviceWorker,/version:'25\.0'/);
   assert.match(serviceWorker,/\.\/history-seed\.js/);
   assert.match(manifest,/"name": "AI Life Navi"/);
   assert.match(html,/\$\('appTitle'\)\.textContent='AI Life Navi'/);

@@ -215,7 +215,7 @@ test('v23.1 investigation: newest 11/17 record wins over 9/1 even when stored wi
     const p = E.planSession({ store: 'shioda', part: 'legs', records: [sep, rec], today: TODAY });
     const lp = p.exercises.find(e => e.name === 'レッグプレス'), lc = p.exercises.find(e => e.name === 'レッグカール');
     assert.match(lp.reason, /基準：11\/17/, k);
-    assert.ok(lp.sets.filter(x => x.type === 'main').every(x => x.weight <= 175), `${k}: ${E.formatSets(lp.sets)}`);
+    assert.ok(lp.sets.filter(x => x.type === 'main').every(x => x.weight <= 180), `${k}: ${E.formatSets(lp.sets)}`); // 最新170kgから1段階（プレート10kg刻み）まで
     assert.ok(lc.sets.filter(x => x.type === 'main').every(x => x.weight >= 70), `${k}: レッグカールを根拠なく下げない ${E.formatSets(lc.sets)}`);
     assert.ok(!lp.isNew && !lc.isNew, k);
   }
@@ -224,9 +224,9 @@ test('v23.1 investigation: newest 11/17 record wins over 9/1 even when stored wi
 test('v23.1 confirmed 11/17: per-set progression and designed warm-ups (warm-ups never counted as main)', () => {
   const p = E.planSession({ store: 'shioda', part: 'legs', records: [toRecord(CONFIRMED_SESSIONS[0])], today: TODAY, minutes: 75 });
   const get = n => p.exercises.find(e => e.name === n);
-  assert.deepEqual(get('レッグプレス').sets.filter(x => x.type === 'main').map(x => [x.weight, x.reps]), [[175, 13], [170, 12], [155, 13]]); // 15回（上限）に届いたセットは重量アップ。他は前回どおり
+  assert.deepEqual(get('レッグプレス').sets.filter(x => x.type === 'main').map(x => [x.weight, x.reps]), [[180, 12], [170, 12], [160, 12]]); // 15回（上限）に届いたセットは重量アップ（プレート10kg刻み）。他は前回どおり
   assert.deepEqual(get('レッグカール').sets.filter(x => x.type === 'main').map(x => [x.weight, x.reps]), [[85, 12], [80, 12], [75, 12]]);
-  assert.deepEqual(get('レッグプレス').sets.filter(x => x.type === 'warmup').map(x => [x.weight, x.reps]), [[105, 8], [150, 4]]); // 本セット最重量175kgの60%・85%
+  assert.deepEqual(get('レッグプレス').sets.filter(x => x.type === 'warmup').map(x => [x.weight, x.reps]), [[110, 8], [150, 4]]); // 本セット最重量180kgの60%・85%（プレート10kg刻み）
   for (const n of ['レッグプレス', 'レッグカール', 'レッグエクステンション', 'アブダクション']) assert.equal(get(n).isNew, false, n);
   const base = ['レッグプレス', 'レッグカール', 'レッグエクステンション', 'アブダクション'];
   assert.deepEqual(p.exercises.map(e => e.name).filter(n => base.includes(n)), base); // 11/17の種目構成を土台にする
@@ -246,7 +246,7 @@ test('v23.1 AI weight not explained by the latest record (e.g. 190kg) is replace
     { name: 'レッグプレス', sets: [{ type: 'main', weight: 190, reps: 10 }], restSec: 135, reason: '9/1の実績', isNew: true, newReason: '' },
     { name: 'レッグカール', sets: [{ type: 'main', weight: 60, reps: 15 }], restSec: 105, reason: '', isNew: true, newReason: '' }] }, local, a, {}, {}, []);
   const lp = v.exercises.find(e => e.name === 'レッグプレス'), lc = v.exercises.find(e => e.name === 'レッグカール');
-  assert.ok(lp.sets.filter(x => x.type === 'main').every(x => x.weight <= 175)); // 最新170kgから1段階まで（190kgは不採用）
+  assert.ok(lp.sets.filter(x => x.type === 'main').every(x => x.weight <= 180)); // 最新170kgから1段階（プレート10kg刻み）まで（190kgは不採用）
   assert.ok(lc.sets.filter(x => x.type === 'main').every(x => x.weight >= 70));
   assert.equal(lp.isNew, false); assert.equal(lc.isNew, false);
   assert.equal(v.fixes.filter(f => /説明できない/.test(f)).length, 2);
@@ -414,7 +414,7 @@ test('user rule 12/10: reps above range on the same weight → weight goes up; l
   const run = (n, a) => E.progressMain(a.map(([weight, reps]) => ({ weight, reps })), n, null, {}).sets.map(x => [x.weight, x.reps]);
   assert.deepEqual(run('DBサイドレイズ', [[8, 21], [12, 16], [16, 12], [12, 17]])[0], [10, 12]); // 本セット前の8kg×21は重量アップ
   assert.deepEqual(run('チェストプレス', [[82, 13], [82, 11], [89, 10], [61, 20]])[3], [61, 20]); // 最後の軽い高回数＝パンプは維持
-  assert.deepEqual(run('レッグプレス', [[170, 15], [170, 12], [150, 15]]), [[175, 13], [170, 12], [155, 13]]);
+  assert.deepEqual(run('レッグプレス', [[170, 15], [170, 12], [150, 15]]), [[180, 12], [170, 12], [160, 12]]);
   assert.deepEqual(E.progressMain([{ weight: 40, reps: 12 }], 'マシンショルダープレス', null, { hold: true, holdReason: '痛み' }).sets.map(x => [x.weight, x.reps]), [[40, 12]]); // 痛み・疲労時は上げない
   const a = E.analyze(confirmed, TODAY);
   const p = E.planSession({ store: 'shioda', part: 'shoulders', analysis: a, today: TODAY, minutes: 60 });
@@ -527,4 +527,25 @@ test('self-best and estimated 1RM (Epley, same store/equipment; dumbbells shared
   assert.ok(E.bestsFor(a, 'honten', 'DBサイドレイズ')); // ダンベルは店舗共通
   assert.ok(E.allBests(a).length >= 15);
   assert.match(decodeURIComponent(E.formVideoUrl('ISOデクライン片側')), /^https:\/\/www\.youtube\.com\/results\?search_query=ISOデクラインプレス フォーム やり方$/);
+});
+
+test('plate step (12/10): plate/barbell weights move only in the user setting (default 10kg); AI 172.5kg is snapped; machines keep small steps', () => {
+  E.setConfig({});
+  const run = (n, a) => E.progressMain(a.map(([weight, reps]) => ({ weight, reps })), n, null, {}).sets.map(x => x.weight);
+  assert.deepEqual(run('レッグプレス', [[170, 15]]), [180]);
+  assert.deepEqual(run('ベンチプレス', [[80, 12]]), [90]);
+  assert.deepEqual(run('レッグエクステンション', [[90, 15]]), [95]); // マシンは5kg
+  E.setConfig({ plateStep: 20 }); assert.deepEqual(run('レッグプレス', [[170, 15]]), [190]);
+  E.setConfig({ plateStep: 5 }); assert.deepEqual(run('レッグプレス', [[170, 15]]), [175]);
+  E.setConfig({});
+  assert.equal(E.snapPlate('レッグプレス', 172.5, 170), 170);
+  assert.equal(E.snapPlate('カーフプレス', 152.5, 150), 150);
+  assert.equal(E.snapPlate('レッグエクステンション', 92.5, 90), 92.5); // マシンはそのまま
+  const a = E.analyze(confirmed, TODAY);
+  const local = E.planSession({ store: 'shioda', part: 'legs', analysis: a, today: TODAY, minutes: 60 });
+  const v = E.validatePlan({ exercises: [{ name: 'レッグプレス', sets: [{ type: 'main', weight: 172.5, reps: 12 }, { type: 'main', weight: 170, reps: 12 }, { type: 'main', weight: 150, reps: 15 }] }] }, local, a, {}, null, null);
+  assert.ok(v.exercises.find(e => e.name === 'レッグプレス').sets.every(x => x.weight === null || x.weight % 10 === 0), JSON.stringify(v.exercises[0].sets));
+  assert.ok(v.fixes.some(f => /プレートの刻み（10kg）/.test(f)));
+  assert.equal(E.prefsNormalized({ plateStep: 2.5 }).plateStep, 2.5);
+  assert.equal(E.prefsNormalized({}).plateStep, 10);
 });

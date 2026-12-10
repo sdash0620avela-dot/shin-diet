@@ -16,11 +16,13 @@
 
   /* ---------- 保存領域 ---------- */
   function isOwner(s = readSettings()) { return Math.abs((+s.startWeight || 0) - 127.4) < 0.05 || /慎/.test(String(s.displayName || '')); }
+  const c0 = () => coach();
   function coach(s = readSettings()) {
     const c = s.workoutCoach && typeof s.workoutCoach === 'object' ? s.workoutCoach : {};
     const owner = isOwner(s);
     const profile = c.profile ? E.profileNormalized(c.profile) : owner ? E.profileNormalized(null) : { ...E.profileNormalized(null), age: null, heightCm: null, startWeight: +s.startWeight || null, goalWeight: +s.goalWeight || null, injuries: [], excluded: [], cautions: [] };
-    return { prefs: E.prefsNormalized(c.prefs), profile, ratings: Array.isArray(c.ratings) ? c.ratings : owner ? E.DEFAULT_RATINGS.slice() : [], plans: c.plans && typeof c.plans === 'object' ? c.plans : {},
+    const prefsN = E.prefsNormalized(c.prefs); E.setConfig(prefsN); // プレートの刻みなど、本人の設定を計算に反映
+    return { prefs: prefsN, profile, ratings: Array.isArray(c.ratings) ? c.ratings : owner ? E.DEFAULT_RATINGS.slice() : [], plans: c.plans && typeof c.plans === 'object' ? c.plans : {},
       active: c.active || null, activeClearedAt: c.activeClearedAt || '', lastStore: c.lastStore || '', updatedAt: c.updatedAt || '', imports: Array.isArray(c.imports) ? c.imports : [], brief: String(c.brief || ''), finishedIds: Array.isArray(c.finishedIds) ? c.finishedIds : [], today: c.today || null };
   }
   function writeCoach(mutator) {
@@ -575,7 +577,7 @@
     const active = readActive();
     root.innerHTML = `<div class="lv-card"><div class="lv-eyebrow">AIコーチ</div><p class="lv-muted small">${active ? `実施中：${h(E.storeLabel(active.store))}・${h(E.PARTS[active.part] || '')}。変更は残りの種目にだけ反映し、完了済みのセットは変えません。` : '今日の予定・体調・器具の状況・種目の感想を、そのまま伝えてください。'}</p>
       <div class="lv-quick">${['今日、塩田', '今日、本店', '今日は肩が少し痛い', 'ケーブルが空いてない', 'これよりインクラインの方が効く', '今日は45分しかない', '前回より伸びてる？'].map(q => `<button type="button" data-act="quick" data-v="${h(q)}">${h(q)}</button>`).join('')}</div>
-      <div id="lvChatLog" class="lv-chat" aria-live="polite">${ui.chat.slice(-12).map(m => `<div class="lv-msg ${m.who}">${h(m.text)}</div>`).join('')}</div>
+      <div id="lvChatLog" class="lv-chat" aria-live="polite">${ui.chat.slice(-12).map(m => `<div class="lv-msg ${m.who}">${h(m.text)}</div>`).join('')}${ui.thinking ? `<div class="lv-msg coach thinking" id="lvThinking"><span class="lv-spin" aria-hidden="true"></span>AIコーチが考えています… ${Math.round((Date.now() - ui.thinking) / 1000)}秒（受け取りました：「${h(ui.thinkingText)}」）</div>` : ''}</div>
       ${ui.proposal ? `<div class="lv-proposal"><b>変更案（${ui.proposal.target === 'current' ? '実施中のメニュー' : '次回のメニュー'}）</b><div class="small">${h(ui.proposal.summary || '')}</div><ol class="lv-preview small">${ui.proposal.exercises.map(e => `<li>${h(e.name)}：${h(E.formatSets(e.sets))}</li>`).join('')}</ol><div class="lv-add-row"><button type="button" class="lv-primary" data-act="applyprop">反映する</button><button type="button" class="sub" data-act="dropprop">やめる</button></div></div>` : ''}
       <textarea id="lvChatInput" maxlength="12000" placeholder="例：今日は肩が少し痛い／ケーブルが空いてない／これよりインクラインの方が効く"></textarea>
       <div class="lv-send-row"><button type="button" class="lv-voice" data-act="voice" id="lvVoice" aria-label="声で伝える">🎤 声で伝える</button><button type="button" class="lv-primary" data-act="send" id="lvSend">送信</button></div>
@@ -595,6 +597,13 @@
     const rows = E.compareSession({ store: last.store, exercises: last.exercises.map(e => ({ name: e.name, sets: e.sets.map(s => ({ ...s, done: true })) })) }, before);
     const cnt = k => rows.filter(r => r.result === k).length, kinds = ['更新', '維持', '予定どおり', '予定未達', '前回未満', '初回'].filter(k => cnt(k));
     return `結論：${md(last.date)}（${E.storeLabel(last.store)}・${E.PART_LABELS[last.part]}）は前回（${md(prevSame.date)}）と比べて、${kinds.map(k => `${k}${cnt(k)}`).join('・')}種目です。\n` + rows.map(r => `${r.exercise}：${r.result}｜${r.detail}`).join('\n') + '\n※マシンは同店舗・同機器、ダンベルは店舗共通で比較しています。';
+  }
+  // 12/10：AIが誤って保存した「2.5kg刻みを優先」の好みを外す（外した内容は removedNotes に残し、元に戻せる）
+  function cleanBadNotes() {
+    const raw = (readSettings().workoutCoach || {}).prefs || {}, notes = Array.isArray(raw.notes) ? raw.notes : [];
+    const bad = notes.filter(n => /刻み/.test(String(n)) && /2\.5\s*kg/.test(String(n)));
+    if (!bad.length) return;
+    writeCoach(c => { c.prefs = { ...(c.prefs || {}), notes: notes.filter(n => !bad.includes(n)) }; c.removedNotes = [...(c.removedNotes || []), ...bad.map(text => ({ text, removedAt: appNowIso(), reason: '本人の指示（5kg刻みはやめて）と逆の内容をAIが保存していたため' }))].slice(-50); c.plans = {}; });
   }
   /* ---------- 声で伝える：録音→AIサーバーで文字にする→そのまま送信 ---------- */
   const voice = { rec: null, chunks: [], timer: null, started: 0 };
@@ -642,7 +651,8 @@
     if (raw.length >= 200 && /あなたは|コーチ|ルール|プロンプト/.test(raw)) { writeCoach(c => { c.brief = raw.slice(0, 12000); c.plans = {}; }); ui.plan = null; ui.chat.push({ who: 'coach', text: '指示（プロンプト）を保存しました。今後のメニュー作成と相談に使います（設定画面で確認・変更できます）。' }); renderAll(); return; }
     const { active, plan } = currentPlanForChat();
     const btn = $('lvSend'); if (btn) { btn.disabled = true; btn.textContent = '確認中…'; }
-    renderCoach();
+    ui.thinking = Date.now(); ui.thinkingText = raw.slice(0, 40) + (raw.length > 40 ? '…' : '');
+    renderCoach(); const tick = setInterval(() => { const el = $('lvThinking'); if (!ui.thinking) { clearInterval(tick); return; } if (el) el.innerHTML = `<span class="lv-spin" aria-hidden="true"></span>AIコーチが考えています… ${Math.round((Date.now() - ui.thinking) / 1000)}秒（受け取りました：「${h(ui.thinkingText)}」）`; }, 1000);
     const c = coach(), a = analysis();
     let res;
     try {
@@ -654,7 +664,13 @@
         const v = E.validatePlan({ exercises: body.proposal.exercises, summary: body.proposal.summary }, { ...plan, id: 'p', source: 'local', minutes: plan.minutes || 60 }, a, E.applyPreferenceChanges(c.prefs, body.preferenceChanges), c.profile, E.applyRatings(c.ratings, body.ratings));
         if (v) proposal = { target: active ? 'current' : (body.proposal.target || 'next'), summary: body.proposal.summary, exercises: v.exercises, plan: v };
       }
-      res = { reply: body.reply || '確認しました。', proposal, ratings: body.ratings || [], prefs: body.preferenceChanges || [] };
+      // 保存するのは、本人の発言に出てきた種目の評価だけ（1回の発言で関係ない種目の評価を大量に保存しない）
+      const said = E.normName(raw).toLowerCase(), mentioned = r => { const n = E.normName(r.exercise || '').toLowerCase(), k = E.normName(E.canonicalName(r.exercise || '')).toLowerCase(); return (n && said.includes(n)) || (k && said.includes(k)); };
+      const ratingsIn = Array.isArray(body.ratings) ? body.ratings : [], ratingsKept = ratingsIn.filter(mentioned);
+      // 刻みの話はアプリの設定（プレートの刻み）で扱う。AIが細かい刻みを「好み」として保存しない
+      const prefsKept = (Array.isArray(body.preferenceChanges) ? body.preferenceChanges : []).filter(p => !(p.type === 'note' && /刻み/.test(String(p.value || ''))));
+      res = { reply: body.reply || '確認しました。', proposal, ratings: ratingsKept, prefs: prefsKept };
+      if (/刻み/.test(raw)) res.reply += `\n重量の刻みは設定で決めています。今の設定：プレート式・バーベルは${c.prefs.plateStep}kg刻み（変更は 設定 → プレート式・バーベルの重量の刻み）。`;
     } catch (error) {
       const l = E.localChat(raw, active ? { ...plan, exercises: plan.exercises.map(e => ({ ...e })) } : plan, c.prefs);
       res = { reply: `（AIに接続できないため端末内で処理：${error.message}）\n${l.reply}`, proposal: l.plan ? { target: active ? 'current' : 'next', summary: '端末内の変更案', exercises: l.plan.exercises, plan: l.plan } : null, ratings: l.ratings, prefs: l.preferenceChanges };
@@ -664,6 +680,7 @@
       res.reply += `\n保存しました：${[...res.ratings.map(r => `${r.exercise}（${{ effect: '効き方', pain: '痛み', preference: '好み', equipment: '設備', priority: '優先度' }[r.aspect] || r.aspect}）`), ...res.prefs.map(p => `${p.value}`)].join('、')}`;
       if (!active) ui.plan = null;
     }
+    ui.thinking = 0;
     ui.proposal = res.proposal;
     ui.chat.push({ who: 'coach', text: res.reply + (res.proposal ? '\n変更案を下に表示しました。「反映する」で反映します。' : '') });
     if (btn) { btn.disabled = false; btn.textContent = '送信'; }
@@ -702,6 +719,8 @@
       <label>ローテーション（胸→背中→肩→脚→腕）<input data-pf="rotation" value="${h((p.rotation || []).map(x => E.PARTS[x]).join('→'))}"></label>
       <label>既往・痛み（1行1件）<textarea data-pf="injuries">${h((p.injuries || []).join('\n'))}</textarea></label>
       <label>除外する種目（1行1件）<textarea data-pf="excluded">${h((p.excluded || []).join('\n'))}</textarea></label>
+      <label>プレート式・バーベルの重量の刻み（ジムにある一番小さいプレートで決まる）<select data-pf="plateStep">${[2.5, 5, 10, 20].map(v => `<option value="${v}" ${c0().prefs.plateStep === v ? 'selected' : ''}>${v}kg</option>`).join('')}</select></label>
+      <p class="lv-muted small">ピン式のマシン（重りを差し替える機械）は細かく刻めるので、この設定は使いません。</p>
       <label class="lv-check-row"><input type="checkbox" data-pf="restTimer" ${p.restTimer !== false ? 'checked' : ''}> セット完了時にレストタイマーを使う</label>
       <button type="button" class="lv-primary" data-act="saveprofile">プロフィールを保存</button></div>
       <div class="lv-card"><h3>種目の評価（${c.ratings.length}件）</h3><p class="lv-muted small">効き方・痛み・好み・設備を別々に保存します。AIコーチとの会話でも自動で追加・更新されます。</p>
@@ -721,6 +740,7 @@
         minutes: range(get('minutes').value), setsTarget: range(get('setsTarget').value), goal: get('goal').value.trim(), frequency: get('frequency').value.trim(),
         rotation: get('rotation').value.split(/[→>、, ]+/).map(x => partMap[x.trim()]).filter(Boolean), injuries: get('injuries').value.split('\n').map(x => x.trim()).filter(Boolean),
         excluded: get('excluded').value.split('\n').map(x => x.trim()).filter(Boolean), restTimer: get('restTimer').checked };
+      if (get('plateStep')) c.prefs = { ...(c.prefs || {}), plateStep: +get('plateStep').value };
       c.plans = {};
     });
     ui.plan = null; toast('プロフィールを保存しました'); renderAll();
@@ -836,6 +856,7 @@
       if (id === 'home' || id === 'train') { const root = $('trainRoot'), target = $(id); if (root && target && root.parentElement !== target) target.appendChild(root); renderHome(); renderTrain(); return; } if (id === 'history') renderHistory(); if (id === 'aicoach') renderCoach(); if (id === 'settings') renderSettings(); },
     onDataChanged() {
       autoRegister();
+      try { cleanBadNotes(); } catch (e) {}
       if (!ui.autoOpened && readActive()) { ui.autoOpened = true; renderAll(false); return; }
       const focused = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
       if (focused || ui.renderedFor === signature()) return;

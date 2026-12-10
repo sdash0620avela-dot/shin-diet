@@ -416,7 +416,7 @@
     const list = v => Array.isArray(v) ? v.map(x => String(x).trim()).filter(Boolean) : [];
     const stores = {};
     Object.keys(STORES).forEach(id => { const s = p.stores && p.stores[id] || {}; stores[id] = { missing: list(s.missing).map(canonicalName), available: list(s.available).map(canonicalName) }; });
-    return { unknownStoreAs: STORES[p.unknownStoreAs] ? p.unknownStoreAs : '', avoid: list(p.avoid).map(canonicalName), prefer: list(p.prefer).map(canonicalName), notes: list(p.notes), split: list(p.split).filter(x => PARTS[x]), stores, defaultMinutes: num(p.defaultMinutes), level: '' };
+    return { plateStep: [2.5, 5, 10, 20].includes(num(p.plateStep)) ? num(p.plateStep) : 10, unknownStoreAs: STORES[p.unknownStoreAs] ? p.unknownStoreAs : '', avoid: list(p.avoid).map(canonicalName), prefer: list(p.prefer).map(canonicalName), notes: list(p.notes), split: list(p.split).filter(x => PARTS[x]), stores, defaultMinutes: num(p.defaultMinutes), level: '' };
   }
   function profileNormalized(profile) { return { ...DEFAULT_PROFILE, ...(profile && typeof profile === 'object' ? profile : {}) }; }
   function ratingsNormalized(ratings) { return Array.isArray(ratings) ? ratings.filter(r => r && r.exercise && r.aspect) : DEFAULT_RATINGS.slice(); }
@@ -439,9 +439,20 @@
     return worst;
   }
   function restFor(store, name) { const r = REST[store] || REST.honten; return kindOf(name) === 'compound' ? r.compound : r.isolation; }
+  const PLATE_EQUIP = new Set(['plate', 'barbell', 'smith', 'ez']);
+  const CONFIG = { plateStep: 10 };
+  function setConfig(prefs) { const v = num(prefs && prefs.plateStep); CONFIG.plateStep = [2.5, 5, 10, 20].includes(v) ? v : 10; return { ...CONFIG }; }
+  // プレート系の重量を刻みに合わせる（基準の重量から刻みの倍数だけ動かす。端数は下へ）
+  function snapPlate(name, weight, base) {
+    const w = num(weight); if (!(w > 0) || !PLATE_EQUIP.has(equipOf(name))) return w;
+    const b = num(base) > 0 ? num(base) : 0, step = CONFIG.plateStep;
+    return Math.round((b + Math.floor((w - b) / step + 1e-9) * step) * 10) / 10;
+  }
   function stepFor(name, stat, w) {
     const eq = equipOf(name);
-    const std = eq === 'dumbbell' ? 2 : eq === 'plate' ? 5 : eq === 'barbell' || eq === 'smith' || eq === 'ez' ? 2.5 : w >= 60 ? 5 : 2.5;
+    // プレート式・バーベル系は本人の設定した刻み（初期10kg：小さいプレートがないジムが多いため。12/10本人指示）。マシン（ピン式）は細かく刻める
+    if (PLATE_EQUIP.has(eq)) return CONFIG.plateStep;
+    const std = eq === 'dumbbell' ? 2 : w >= 60 ? 5 : 2.5;
     // 履歴の重さの刻み（例：マシンの7kg刻み）は、標準の刻みに近い時だけ使う（150と170の差20kgのような値は刻みではない）
     if (stat && stat.increment && stat.increment <= std * 1.5) return stat.increment;
     return std;
@@ -667,7 +678,7 @@
     const top = Math.max(0, ...mains.map(s => +s.weight || 0));
     const eq = equipOf(name), kind = kindOf(name), primary = kind === 'compound' || before.length < 2;
     if (!primary || eq === 'bodyweight') return [];
-    const step = eq === 'dumbbell' ? 2 : 5, rd = v => Math.max(step, Math.round(v / step) * step);
+    const step = PLATE_EQUIP.has(eq) ? CONFIG.plateStep : eq === 'dumbbell' ? 2 : 5, rd = v => Math.max(step, Math.round(v / step) * step); // プレート系は本人の刻み
     if (!top) return [{ type: 'warmup', weight: null, reps: 10 }];
     if (kind === 'compound' && top >= 60) return [{ type: 'warmup', weight: rd(top * 0.6), reps: 8 }, { type: 'warmup', weight: rd(top * 0.85), reps: 4 }];
     return [{ type: 'warmup', weight: rd(top * 0.6), reps: 10 }];
@@ -891,6 +902,11 @@
         return { type: s.type === 'warmup' ? 'warmup' : 'main', weight, reps };
       });
       if (!sets.some(s => s.type === 'main')) { fixes.push(`${name}：本セットがないため修正`); sets.push({ type: 'main', weight: null, reps: 10 }); }
+      if (PLATE_EQUIP.has(equipOf(name))) { // プレート系はプレートの刻みに合わせる（例：172.5kg → 170kg）
+        const base = stat && stat.last && stat.last.main.length ? Math.max(...stat.last.main.map(x => +x.weight || 0)) : 0, moved = [];
+        sets.forEach(x => { const nw = snapPlate(name, x.weight, base); if (nw !== x.weight && x.weight !== null) { moved.push(`${x.weight}→${nw}`); x.weight = nw; } });
+        if (moved.length) fixes.push(`${name}：プレートの刻み（${CONFIG.plateStep}kg）に合わない重量を直しました（${moved.join('、')}kg）`);
+      }
       // 同じ重量キーの最高記録を大きく超える重量は、本人の実績の範囲に戻す（痛みを無視した更新を防ぐ）
       const local = (localPlan.exercises || []).find(e => canonicalName(e.name) === canonicalName(name));
       if (local && stat && stat.last && stat.last.main.length) {
@@ -1170,6 +1186,6 @@
 
   const api = { ENGINE_VERSION, fitPlanToTime, normName, hasHistory, latestFor, designWarmups, STORES, PARTS, PART_LABELS, ROTATION, EQUIP, CATALOG, DEFAULT_PROFILE, DEFAULT_RATINGS, STORE_EQUIPMENT, REST, normalizeStore, storeLabel, catalogEntry, exactEntry, guessEntry, canonicalName, equipOf, kindOf, inferPart, weightKey,
     parsePain, parseFreeText, parseImport, planFromImport, extractSessions, analyze, recommendPart, prefsNormalized, profileNormalized, ratingsNormalized, storeEquipment, planSession, progressMain, orderForFlow, estimateSeconds,
-    validatePlan, aiContext, localChat, applyPreferenceChanges, applyRatings, newSession, sessionExercise, summarizeSession, compareSession, localReview, planIntent, planStats, evidenceFor, coachFor, stallFor, swapOptions, swapExercise, bestsFor, prCheck, allBests, formVideoUrl, caloriesFor, sessionRecordFields, planText, formatSets, e1rm };
+    validatePlan, aiContext, localChat, applyPreferenceChanges, applyRatings, newSession, sessionExercise, summarizeSession, compareSession, localReview, planIntent, planStats, evidenceFor, coachFor, stallFor, swapOptions, swapExercise, bestsFor, prCheck, allBests, formVideoUrl, setConfig, snapPlate, PLATE_EQUIP, caloriesFor, sessionRecordFields, planText, formatSets, e1rm };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.WorkoutEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

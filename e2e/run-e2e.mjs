@@ -45,6 +45,8 @@ function aiOut(body) {
   if (body.kind === 'workout_plan' && ai.mode === 'short') return { summary: 'AIモック（短い）', warnings: [], model: 'mock', exercises: [...(body.baseline || []).slice(0, 3).map(b => ({ name: b.name, sets: b.sets, restSec: b.restSec, reason: 'AI短縮', isNew: false, newReason: '' })), ...['「6', '', '123'].map(name => ({name, sets:[]}))] };
   if (body.kind === 'workout_plan') return { summary: 'AIモック', warnings: [], model: 'mock', exercises: (body.baseline || []).map(b => ({ name: b.name, sets: b.sets, restSec: b.restSec, reason: 'AI：' + String(b.reason).slice(0, 20), isNew: false, newReason: '' })) };
   if (body.kind === 'workout_chat') {
+    if (/刻み/.test(body.message)) return { reply: '2.5kg刻みで進めます。', proposal: { target: 'next', summary: '刻み', exercises: [{ name: 'レッグプレス', sets: [{ type: 'main', weight: 172.5, reps: 12 }, { type: 'main', weight: 170, reps: 12 }], restSec: 135, reason: '' }] },
+      ratings: [{ exercise: 'レッグカール', aspect: 'effect', value: 'good', note: '' }, { exercise: 'レッグプレス', aspect: 'preference', value: 'note', note: '刻み' }], preferenceChanges: [{ action: 'add', type: 'note', value: 'プレートを使う種目は5kg刻みを避け、2.5kg刻みを優先する', store: '' }] };
     if (/インクライン/.test(body.message)) return { reply: '評価を保存します。', proposal: null, ratings: [{ exercise: 'ベンチインクライン・ケーブルフライ', aspect: 'effect', value: 'good', note: '通常より効く' }], preferenceChanges: [] };
     if (/ケーブル/.test(body.message)) { const ex = body.plan.exercises; const done = ex.filter(e => e.doneSets > 0), rest = ex.filter(e => !(e.doneSets > 0)); const cable = rest.filter(e => /ケーブル|フェイスプル/.test(e.name)); return { reply: 'ケーブル種目を最後に回します。', proposal: { target: 'current', summary: 'ケーブルを後半へ', exercises: [...done, ...rest.filter(e => !cable.includes(e)), ...cable].map(e => ({ name: e.name, sets: e.sets.map(s => ({ type: s.type, weight: s.weight, reps: s.reps })), restSec: e.restSec || 90, reason: '', isNew: false, newReason: '' })) }, ratings: [], preferenceChanges: [] }; }
     return { reply: '了解しました。', proposal: null, ratings: [], preferenceChanges: [] };
@@ -183,7 +185,7 @@ const seeded = seedCloud();
     let history = true;
     if (store === 'shioda' && part === 'shoulders') history = plan.exercises.find(e => e.name === 'マシンショルダープレス').sets.map(s => s.weight).join() === '20,40,50,42.5'; // 40×12（上限到達）→42.5
     if (store === 'honten' && part === 'chest') history = plan.exercises.find(e => e.name === 'チェストプレス').sets.filter(s => s.type === 'main').map(s => s.weight).join() === '82,82,89,61';
-    if (store === 'shioda' && part === 'legs') { const lp = plan.exercises.find(e => e.name === 'レッグプレス'); history = /基準：11\/17/.test(lp.reason) && lp.sets.filter(s => s.type === 'main').map(s => s.weight).join() === '175,170,155' && lp.sets.filter(s => s.type === 'warmup').length === 2 && !plan.exercises.some(e => e.isNew && ['レッグプレス', 'レッグカール', 'レッグエクステンション', 'アブダクション'].includes(e.name)); }
+    if (store === 'shioda' && part === 'legs') { const lp = plan.exercises.find(e => e.name === 'レッグプレス'); history = /基準：11\/17/.test(lp.reason) && lp.sets.filter(s => s.type === 'main').map(s => s.weight).join() === '180,170,160' && lp.sets.filter(s => s.type === 'warmup').length === 2 && !plan.exercises.some(e => e.isNew && ['レッグプレス', 'レッグカール', 'レッグエクステンション', 'アブダクション'].includes(e.name)); }
     if (store === 'shioda' && part === 'back') history = names.includes('ケーブルプルオーバー') && plan.exercises.find(e => e.name === 'シーテッドロー').sets[0].type === 'warmup';
     check(`生成 ${store}/${part}：設備・除外・準備/本・時間・実績反映`, okEquip && hasMain && fitsTime && history, `${plan.summary}・${ms}ms`);
   }
@@ -373,6 +375,33 @@ const seeded = seedCloud();
   check('上の集計も75分のメニューを表示', /／予定75分/.test(await page.locator('#lvPlanSummary').innerText()) && new RegExp(`見積もり約${fitted.est}分`).test(await page.locator('#lvPlanSummary').innerText()), await page.locator('#lvPlanSummary').innerText());
   ai.mode = 'ok';
   ai.delay = 300;
+  await context.close();
+}
+{
+  // プレートの刻み（12/10）：AIの細かい刻み・関係ない評価を保存しない、考え中の表示、設定、誤って保存された好みの除去
+  const { context, page } = await newDevice();
+  await page.goto(BASE); await ready(page);
+  await page.evaluate(() => { const k = 'shinDiet:e2e-owner:settings'; const s = JSON.parse(localStorage.getItem(k) || '{}'); s.workoutCoach = s.workoutCoach || {}; s.workoutCoach.prefs = { ...(s.workoutCoach.prefs || {}), notes: ['プレートを使う種目は5kg刻みを避け、2.5kg刻みを優先する', '朝は有酸素'] }; s.updatedAt = new Date().toISOString(); localStorage.setItem(k, JSON.stringify(s)); WorkoutUI.onDataChanged(); });
+  const notesAfter = await page.evaluate(() => JSON.parse(localStorage.getItem('shinDiet:e2e-owner:settings')).workoutCoach);
+  check('AIが誤って保存した「2.5kg刻みを優先」を外す（他の好みは残し、外した内容は記録）', !notesAfter.prefs.notes.some(n => /2\.5kg刻み/.test(n)) && notesAfter.prefs.notes.includes('朝は有酸素') && notesAfter.removedNotes.some(r => /2\.5kg刻み/.test(r.text)), JSON.stringify(notesAfter.prefs.notes));
+  await page.click('#trainRoot [data-act="store"][data-v="shioda"]'); await page.click('#trainRoot [data-act="part"][data-v="legs"]'); await page.locator('#trainRoot .lv-ex').first().waitFor();
+  await tab(page, 'AIコーチ');
+  ai.delay = 1500;
+  const ratingsBefore = await page.evaluate(() => (JSON.parse(localStorage.getItem('shinDiet:e2e-owner:settings')).workoutCoach.ratings || []).length);
+  await page.locator('#lvChatInput').fill('プレートを使う種目で5kg刻みはやめてくれ！レッグプレスのこと'); await page.click('[data-act="send"]');
+  await page.waitForTimeout(500);
+  const thinking = await page.locator('#lvThinking').innerText().catch(() => '');
+  check('送信するとすぐ「AIコーチが考えています…○秒（受け取りました：…）」を表示', /AIコーチが考えています… \d+秒（受け取りました：「プレートを使う種目で/.test(thinking), thinking.slice(0, 60));
+  await page.waitForFunction(() => !document.getElementById('lvThinking'), null, { timeout: 8000 }).catch(() => {});
+  const log = await page.locator('#lvChatLog').innerText();
+  const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('shinDiet:e2e-owner:settings')).workoutCoach);
+  const prop = await page.locator('.lv-proposal').innerText().catch(() => '');
+  check('発言に出ていない種目（レッグカール）の評価と「2.5kg刻み」の好みは保存しない', !(saved.ratings || []).some(r => r.exercise === 'レッグカール' && r.aspect === 'effect' && r.value === 'good' && !r.note) && !((saved.prefs || {}).notes || []).some(n => /2\.5kg刻み/.test(n)) && /重量の刻みは設定で決めています。今の設定：プレート式・バーベルは10kg刻み/.test(log), log.split('\n').slice(-3).join(' ').slice(0, 160));
+  check('AIの変更案のレッグプレス172.5kgはプレートの刻み（10kg）に合わせて170kg', /レッグプレス：[^\n]*170×12/.test(prop) && !/172\.5/.test(prop), prop.replace(/\s+/g, ' ').slice(0, 120));
+  ai.delay = 300;
+  await tab(page, '設定');
+  const sel = page.locator('[data-pf="plateStep"]');
+  check('設定に「プレート式・バーベルの重量の刻み」（初期10kg）', (await sel.count()) === 1 && (await sel.inputValue()) === '10');
   await context.close();
 }
 {
