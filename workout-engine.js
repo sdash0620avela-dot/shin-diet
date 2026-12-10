@@ -667,6 +667,24 @@
     if (/プルダウン|チンニング|懸垂/.test(n)) return 'vertical';
     return (exactEntry(n) || guessEntry(n))?.moves?.[0] || n;
   }
+  /* 種目の優先度：本人が「脚の筋肥大に効く上位」として挙げた主力種目と、本人が実際に続けている種目を優先する
+   * 時間が足りない時は優先度の低い種目から削り、主力種目の重いセットは最後まで残す。時間が余る時は本人が続けている種目だけを足す */
+  const CORE = { legs: ['スクワット', 'レッグプレス', 'レッグエクステンション'] };
+  function partFrequency(analysis, part, name) {
+    const k = variantKey(name);
+    const ses = analysis.sessions.filter(s => s.part === part).slice(-10);
+    return ses.filter(s => s.exercises.some(e => e.sets.length && variantKey(e.name) === k)).length;
+  }
+  function exPriority(analysis, part, name, ratings) {
+    const n = canonicalName(name), core = (CORE[part] || []).includes(variantKey(n)) || (CORE[part] || []).includes(n);
+    const good = (ratingFor(n, ratings || [], 'effect') || {}).value === 'good', high = /high|must/.test((ratingFor(n, ratings || [], 'priority') || {}).value || '');
+    return (core ? 100 : 0) + (high ? 50 : 0) + (good ? 10 : 0) + partFrequency(analysis, part, n) * 3;
+  }
+  function isCore(part, name) { return (CORE[part] || []).includes(variantKey(name)) || (CORE[part] || []).includes(canonicalName(name)); }
+  // 本人が続けている種目か（この部位で2回以上、または「よく効く」「優先」評価）
+  function userKnows(analysis, part, name, ratings) {
+    return partFrequency(analysis, part, name) >= 2 || (ratingFor(name, ratings || [], 'effect') || {}).value === 'good' || /high|must/.test((ratingFor(name, ratings || [], 'priority') || {}).value || '');
+  }
   function fitPlanToTime(plan, minutes, analysis, ctxIn) {
     const c = ctxIn || {}, store = plan.store, part = plan.part;
     const prefs = prefsNormalized(c.prefs), profile = profileNormalized(c.profile), ratings = ratingsNormalized(c.ratings), eqp = storeEquipment(store, c.prefs);
@@ -691,10 +709,17 @@
     const budget = minutes * 60;
     let secs = estimateSeconds(exercises);
     // 本人が編集したメニューは、時間を短くしても本人が足したセット・種目を自動で削らない（超過は画面に表示）
-    for (let g = 0; g < 60 && !plan.edited && secs > budget + 60; g++) {
-      const cand = [...exercises].reverse().find(e => e.sets.filter(x => x.type === 'main').length > 2 && kindOf(e.name) === 'isolation') || [...exercises].reverse().find(e => e.sets.filter(x => x.type === 'main').length > 2);
-      if (!cand) { if (exercises.length > 3) { exercises.pop(); secs = estimateSeconds(exercises); continue; } break; }
-      cand.sets.splice(cand.sets.map(x => x.type).lastIndexOf('main'), 1); secs = estimateSeconds(exercises);
+    // 時間超過：①本人があまりやっていない種目を丸ごと外す ②優先度の低い種目の軽いセットを減らす ③最後に主力種目の軽いセット（最重量のセットは残す）
+    const prio = e => exPriority(analysis, part, e.name, ratings);
+    const lightestMain = e => { const m = e.sets.map((x, i) => ({ x, i })).filter(o => o.x.type === 'main'); const top = Math.max(...m.map(o => +o.x.weight || 0)); const cand = m.filter(o => (+o.x.weight || 0) < top); const pool = cand.length ? cand : m.slice(1); return pool.reduce((b, o) => !b || (+o.x.weight || 0) < (+b.x.weight || 0) || ((+o.x.weight || 0) === (+b.x.weight || 0) && o.i > b.i) ? o : b, null); };
+    for (let g = 0; g < 80 && !plan.edited && secs > budget + 60; g++) {
+      const byLow = [...exercises].sort((a, b) => prio(a) - prio(b));
+      const drop = exercises.length > 3 && byLow.find(e => !isCore(part, e.name) && !userKnows(analysis, part, e.name, ratings));
+      if (drop) { exercises = exercises.filter(e => e !== drop); fixes.push(`${drop.name}：予定時間に収めるため外しました（この部位の最近の記録で${partFrequency(analysis, part, drop.name)}回だけの種目）`); secs = estimateSeconds(exercises); continue; }
+      const cand = byLow.find(e => !isCore(part, e.name) && e.sets.filter(x => x.type === 'main').length > 2) || byLow.find(e => e.sets.filter(x => x.type === 'main').length > 2);
+      if (!cand) { const last = byLow.find(e => !isCore(part, e.name)); if (exercises.length > 3 && last) { exercises = exercises.filter(e => e !== last); secs = estimateSeconds(exercises); continue; } break; }
+      const lm = lightestMain(cand); if (!lm) break;
+      cand.sets.splice(lm.i, 1); secs = estimateSeconds(exercises);
     }
     if (budget - secs > 8 * 60) {
       const inPlan = new Set(exercises.map(e => canonicalName(e.name)));
@@ -705,12 +730,13 @@
       const INJURY_MOVES = { '腰': ['lowback'], '首': ['overhead'], '頸': ['overhead'], '肩': ['overhead'], '肘': ['extension'], '足底': ['calf'] };
       const avoidMoves = new Set(Object.entries(INJURY_MOVES).filter(([site]) => (profile.injuries || []).some(t => String(t).includes(site))).flatMap(([, m]) => m));
       const pastSet = new Set(past.map(canonicalName));
-      const cands = [...new Set([...past, ...DEFAULT_TEMPLATES[part], ...catalog].map(canonicalName))]
+      // 足すのは本人が続けている種目だけ（この部位で2回以上・よく効く・優先の評価）。やったことのない種目は自動では足さない
+      const cands = [...new Set([...past, ...DEFAULT_TEMPLATES[part], ...catalog].map(canonicalName))].filter(n => userKnows(analysis, part, n, ratings))
         .filter(n => pastSet.has(n) || !((exactEntry(n) || guessEntry(n) || {}).moves || []).some(m => avoidMoves.has(m)))
         .filter(n => !inPlan.has(n) && !removed.has(n) && !exerciseExcluded(n, ctx) && painHit(n, c.pain || {}) < 6 && !(ratingFor(n, ratings, 'priority') || {}).value?.match(/low|exclude/) && (ratingFor(n, ratings, 'effect') || {}).value !== 'low');
       while (cands.length) {
         const used = new Set(exercises.map(e => movement(e.name)));
-        cands.sort((a,b) => Number(pastSet.has(b)) - Number(pastSet.has(a)) || Number(used.has(movement(a))) - Number(used.has(movement(b))));
+        cands.sort((a,b) => (userKnows(analysis, part, b, ratings) - userKnows(analysis, part, a, ratings)) || partFrequency(analysis, part, b) - partFrequency(analysis, part, a) || Number(pastSet.has(b)) - Number(pastSet.has(a)) || Number(used.has(movement(a))) - Number(used.has(movement(b))));
         const n = cands.shift();
         if (conflicts(n, exercises) || [...removed].some(r => variantKey(r) === variantKey(n))) continue;
         if (budget - secs <= 8 * 60) break;
@@ -718,7 +744,7 @@
         const mains = lx ? progressMain(lx.main, n, ref.stat, { hold: (c.fatigue || 0) >= 4 }).sets : Array.from({ length: 3 }, () => ({ type: 'main', weight: null, reps: entry ? entry.reps[0] : 12 }));
         const ex = { id: uid(), name: n, part: (entry || {}).part || part, equip: equipOf(n), restSec: restFor(store, n), isNew: !hasHistory(analysis, n), atStore: (analysis.storeExercises[store] || []).includes(n) || EQUIP[equipOf(n)].shared,
           sets: [...designWarmups(n, mains, lx, exercises), ...mains], last: lx ? formatSets(lx.sets) : '', lastDate: lx ? lx.date : '',
-          reason: `予定${minutes}分に余裕があるため、別の刺激の種目として追加。${lx ? `基準：${lx.date.slice(5).replace('-', '/')}の${formatSets(lx.main)}（最新の実績）。` : '実施記録がない種目です。準備セットで重量を確認してください。'}` };
+          reason: `予定${minutes}分に余裕があるため追加：この部位で最近${partFrequency(analysis, part, n)}回実施している種目。${lx ? `基準：${lx.date.slice(5).replace('-', '/')}の${formatSets(lx.main)}（最新の実績）。` : '準備セットで重量を確認してください。'}` };
         if (secs + estimateSeconds([ex]) > budget + 3 * 60) continue;
         exercises.push(ex); secs = estimateSeconds(exercises); inPlan.add(n);
       }
@@ -794,16 +820,13 @@
     if (fatigue >= 4) warnings.push(`疲労度${fatigue}/5：重量・回数は維持し、3セット以上の種目は1セット減らしています。`);
     Object.entries(todayPain).filter(([, v]) => v >= 6).forEach(([k, v]) => warnings.push(`${k}の痛み${v}/10：関係する種目を外しました。`));
 
-    // 4) 時間配分：予定時間を超える場合は後半の単関節種目から本セットを減らす。大きく余れば主力に1セット足す
+    // 4) 時間配分（fitPlanToTime）：超過時は優先度の低い種目から削る。余る時は本人が実施している別の種目を足す（セットの水増しはしない）
     let secs = estimateSeconds(exercises);
     const budget = minutes * 60;
-    for (let guard = 0; guard < 40 && secs > budget; guard++) {
-      const cand = [...exercises].reverse().find(e => e.sets.filter(s => s.type === 'main').length > 2 && kindOf(e.name) === 'isolation') || [...exercises].reverse().find(e => e.sets.filter(s => s.type === 'main').length > 2);
-      if (!cand) { if (exercises.length > 3) { exercises.pop(); secs = estimateSeconds(exercises); continue; } break; }
-      const idx = cand.sets.map(s => s.type).lastIndexOf('main'); cand.sets.splice(idx, 1); secs = estimateSeconds(exercises);
-    }
+    // 時間超過の調整は fitPlanToTime に一本化（優先度の低い種目から削り、主力種目の重いセットは残す）
     const fitted = fitPlanToTime({ store, part, exercises, minutes }, minutes, analysis, { prefs: o.prefs, profile, ratings, pain, fatigue });
     exercises.splice(0, exercises.length, ...fitted.exercises);
+    (fitted.fixes || []).forEach(f => notes.push(f));
     const ordered = orderForFlow(exercises, store, o.prefs);
     const totalSets = ordered.reduce((a, e) => a + e.sets.length, 0), mainCount = ordered.reduce((a, e) => a + e.sets.filter(s => s.type === 'main').length, 0);
     const est = Math.round(estimateSeconds(ordered) / 60);
@@ -857,6 +880,25 @@
           return [basis, it && !r.includes(it) ? it : '', r].filter(Boolean).join(' '); })(), isNew: !hasHistory(analysis, name), newReason: String(raw.newReason || '').slice(0, 200),
         atStore: (analysis.storeExercises[store] || []).includes(canonicalName(name)) || EQUIP[equipOf(name)].shared, sets, last: lastEx ? formatSets(lastEx.sets) : '', lastDate: lastEx ? lastEx.date : '' };
     }).filter(Boolean);
+    if (!exercises.length) return null; // AIの出力に有効な種目が1つもない＝AIの失敗として扱う
+    // AIの案を本人の実施内容に合わせる（12/10本人指示）：前回の構成の種目を外さない／本セットを減らさない／やっていない種目を足さない
+    if (!opts?.allowChange) {
+      const part = localPlan.part, rt2 = rt, localList = localPlan.exercises || [];
+      for (let i = exercises.length - 1; i >= 0; i--) {
+        const e = exercises[i], loc = localList.find(l => variantKey(l.name) === variantKey(e.name));
+        if (loc) {
+          const lm = loc.sets.filter(x => x.type === 'main').length, am = e.sets.filter(x => x.type === 'main').length;
+          if (am < lm) { fixes.push(`${e.name}：AIが本セットを${lm}→${am}に減らしていたため、前回実績どおりの${lm}セットに戻しました`); e.sets = loc.sets.map(x => ({ ...x })); }
+        } else if (!isCore(part, e.name) && !userKnows(analysis, part, e.name, rt2)) {
+          fixes.push(`${e.name}：あなたがこの部位で続けている種目ではないため外しました（AIの提案）`); exercises.splice(i, 1);
+        }
+      }
+      localList.forEach(l => {
+        if (exercises.some(e => variantKey(e.name) === variantKey(l.name))) return;
+        // 基準案（前回の構成）の種目をAIが外していたら戻す。時間を超える分は、この後の時間合わせで優先度の低い種目から削る
+        fixes.push(`${l.name}：前回の構成の種目のためメニューに戻しました（AIが外していた）`); exercises.push({ ...l, id: uid(), sets: l.sets.map(x => ({ ...x })) });
+      });
+    }
     if (!exercises.length) return null;
     const totalSets = exercises.reduce((a, e) => a + e.sets.length, 0), mainCount = exercises.reduce((a, e) => a + e.sets.filter(s => s.type === 'main').length, 0);
     const est = Math.round(estimateSeconds(exercises) / 60);

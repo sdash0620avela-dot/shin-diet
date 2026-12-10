@@ -49,6 +49,7 @@ function aiOut(body) {
     if (/ケーブル/.test(body.message)) { const ex = body.plan.exercises; const done = ex.filter(e => e.doneSets > 0), rest = ex.filter(e => !(e.doneSets > 0)); const cable = rest.filter(e => /ケーブル|フェイスプル/.test(e.name)); return { reply: 'ケーブル種目を最後に回します。', proposal: { target: 'current', summary: 'ケーブルを後半へ', exercises: [...done, ...rest.filter(e => !cable.includes(e)), ...cable].map(e => ({ name: e.name, sets: e.sets.map(s => ({ type: s.type, weight: s.weight, reps: s.reps })), restSec: e.restSec || 90, reason: '', isNew: false, newReason: '' })) }, ratings: [], preferenceChanges: [] }; }
     return { reply: '了解しました。', proposal: null, ratings: [], preferenceChanges: [] };
   }
+  if (body.kind === 'voice_transcribe') return { text: '今日は塩田でレッグエクステンションを多めにしたい', model: 'mock' };
   if (body.kind === 'workout_review') return { evaluation: 'AIモック評価：維持できています。', nextTargets: [{ exercise: 'マシンショルダープレス', target: '40×10、50×10、40×12' }] };
   return {};
 }
@@ -141,7 +142,7 @@ const seeded = seedCloud();
   await page.click('#trainRoot [data-act="store"][data-v="shioda"]'); await page.click('#trainRoot [data-act="part"][data-v="legs"]');
   const byTime = [];
   for (const m of [45, 60, 75, 90]) { await page.click(`#trainRoot [data-act="minutes"][data-v="${m}"]`); const pl = await page.evaluate(() => WorkoutUI._ui.plan); byTime.push([pl.exercises.length, Math.max(...pl.exercises.map(e => e.sets.filter(s => s.type === 'main').length)), pl.estMinutes]); }
-  check('予定時間を延ばすと種目が増え、1種目のセット数は増えない（45/60/75/90分）', byTime.every((x, i) => i === 0 || (x[0] >= byTime[i - 1][0] && x[1] <= Math.max(3, byTime[0][1]))) && byTime[3][0] > byTime[0][0], byTime.map(x => `${x[0]}種目・最大${x[1]}セット・約${x[2]}分`).join(' / '));
+  check('予定時間を変えても1種目のセット数は増やさず、やったことのない種目は足さない（45/60/75/90分）', byTime.every((x, i) => i === 0 || x[0] >= byTime[i - 1][0]) && byTime.every(x => x[1] <= Math.max(3, byTime[0][1])) && !(await page.evaluate(() => WorkoutUI._ui.plan.exercises.some(e => ['スクワット', 'ブルガリアンスクワット', 'ランジ'].includes(e.name)))) && /予定より約\d+分短い|予定\d+分/.test(await page.locator('#lvPlanSummary').innerText()), byTime.map(x => `${x[0]}種目・最大${x[1]}セット・約${x[2]}分`).join(' / '));
   // 編集モードで削除した種目が、同期・再描画・再読み込みで戻ってこない
   await page.click('#trainRoot [data-act="minutes"][data-v="90"]');
   await page.click('#trainRoot [data-act="editmode"]');
@@ -367,11 +368,37 @@ const seeded = seedCloud();
   await page.click('#trainRoot .lv-bar [data-act="airedo"]');
   await page.waitForFunction(() => WorkoutUI._ui.plan.source === 'ai' && (WorkoutUI._ui.plan.fixes || []).some(f => /予定75分/.test(f)), null, { timeout: 8000 }).catch(() => {});
   const fitted = await page.evaluate(() => ({ n: WorkoutUI._ui.plan.exercises.length, est: WorkoutEngine.planStats(WorkoutUI._ui.plan).est, src: WorkoutUI._ui.plan.source, fix: (WorkoutUI._ui.plan.fixes || []).join(' ') }));
-  check('AIが予定時間より短いメニューを返しても、75分に合わせて別の種目を追加（セットの水増しなし）', fitted.src === 'ai' && fitted.n > 3 && fitted.est >= 65 && fitted.est <= 80 && /予定75分/.test(fitted.fix), JSON.stringify(fitted));
+  check('AIが短いメニュー（3種目）を返しても、前回の構成の種目を戻す（セットの水増しなし）', fitted.src === 'ai' && fitted.n >= 5 && /前回の構成の種目のためメニューに戻しました/.test(fitted.fix), JSON.stringify(fitted).slice(0, 200));
   check('破損したAI種目を除外し補足を表示', fitted.fix.includes('特定できない') && !(await page.locator('.lv-ex-title').allTextContents()).some(t => /「6|123/.test(t)));
   check('上の集計も75分のメニューを表示', /／予定75分/.test(await page.locator('#lvPlanSummary').innerText()) && new RegExp(`見積もり約${fitted.est}分`).test(await page.locator('#lvPlanSummary').innerText()), await page.locator('#lvPlanSummary').innerText());
   ai.mode = 'ok';
   ai.delay = 300;
+  await context.close();
+}
+{
+  // ダークモードで入力中の文字が見える／声で伝える（録音→文字→送信）
+  const context = await browser.newContext({ ...devices['iPhone 13'], serviceWorkers: 'block', locale: 'ja-JP', timezoneId: 'Asia/Tokyo', colorScheme: 'dark' });
+  await routeAll(context);
+  await context.addInitScript(([u, key]) => { if (!sessionStorage.getItem('e2eInit')) { sessionStorage.setItem('e2eInit', '1'); localStorage.setItem('e2eAuthUser', JSON.stringify(u)); localStorage.setItem(key, JSON.stringify({ version: '1', acceptedAt: new Date().toISOString() })); }
+    // マイクと録音の代わり（実機のマイクは使えないため）
+    navigator.mediaDevices.getUserMedia = async () => ({ getTracks: () => [{ stop() {} }] });
+    window.MediaRecorder = class { constructor() { this.mimeType = 'audio/mp4'; } static isTypeSupported(t) { return t === 'audio/mp4'; } start() { setTimeout(() => this.ondataavailable && this.ondataavailable({ data: new Blob([new Uint8Array(4000)], { type: 'audio/mp4' }) }), 50); } stop() { setTimeout(() => this.onstop && this.onstop(), 20); } };
+  }, [USER, `shinDiet:${USER.id}:aiconsent`]);
+  const page = await context.newPage();
+  page.on('pageerror', e => check('JSエラーが発生しない', false, e.message));
+  await page.goto(BASE); await ready(page);
+  await tab(page, 'AIコーチ');
+  await page.locator('#lvChatInput').click(); await page.locator('#lvChatInput').fill('ひっぷ');
+  const col = await page.evaluate(() => { const el = document.getElementById('lvChatInput'), cs = getComputedStyle(el); const rgb = v => (v.match(/\d+(\.\d+)?/g) || []).slice(0, 3).map(Number); const L = c => { const [r, g, b] = rgb(c).map(x => { x /= 255; return x <= .03928 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4; }); return .2126 * r + .7152 * g + .0722 * b; };
+    const fg = cs.webkitTextFillColor && cs.webkitTextFillColor !== 'currentcolor' ? cs.webkitTextFillColor : cs.color, a = L(fg), b = L(cs.backgroundColor); return { fg, bg: cs.backgroundColor, ratio: (Math.max(a, b) + .05) / (Math.min(a, b) + .05) }; });
+  check('ダークモードで入力中の文字がはっきり見える（コントラスト4.5以上）', col.ratio >= 4.5, JSON.stringify(col));
+  await page.locator('#lvChatInput').fill('');
+  const before = ai.calls.length;
+  await page.click('[data-act="voice"]'); await page.waitForTimeout(300); await page.click('[data-act="voice"]');
+  await page.waitForFunction(() => /聞き取った内容/.test((document.getElementById('lvVoiceState') || {}).textContent || ''), null, { timeout: 8000 }).catch(() => {});
+  await page.waitForTimeout(800);
+  const kinds = ai.calls.slice(before).map(c => c.kind);
+  check('「声で伝える」で録音→文字にして、そのままAIコーチへ送信', kinds.includes('voice_transcribe') && kinds.includes('workout_chat') && /レッグエクステンションを多めにしたい/.test(await page.locator('#aicoach').innerText()), kinds.join(','));
   await context.close();
 }
 {

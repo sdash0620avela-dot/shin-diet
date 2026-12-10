@@ -263,7 +263,7 @@
   const wLabel = (w, equip) => w === null || w === undefined || w === '' ? (equip === 'bodyweight' ? '自重' : '未定') : `${w}`;
   function planLine(p) {
     const st = E.planStats(p, ui.minutes);
-    return st.text + (st.over > 5 ? `。予定より約${st.over}分長くなります（本人が編集したセット・種目は自動で削りません）` : st.over < -10 && p.edited ? `。予定より約${-st.over}分短いメニューです` : '');
+    return st.text + (st.over > 5 ? `。予定より約${st.over}分長くなります（本人が編集したセット・種目は自動で削りません）` : st.over < -10 ? `。予定より約${-st.over}分短いメニューです${p.edited ? '' : '（あなたが実施したことのある種目だけで作っています。足す時は「編集」→種目を追加）'}` : '');
   }
   function sourceBadge(p) {
     if (!p) return '';
@@ -560,7 +560,8 @@
       <div id="lvChatLog" class="lv-chat" aria-live="polite">${ui.chat.slice(-12).map(m => `<div class="lv-msg ${m.who}">${h(m.text)}</div>`).join('')}</div>
       ${ui.proposal ? `<div class="lv-proposal"><b>変更案（${ui.proposal.target === 'current' ? '実施中のメニュー' : '次回のメニュー'}）</b><div class="small">${h(ui.proposal.summary || '')}</div><ol class="lv-preview small">${ui.proposal.exercises.map(e => `<li>${h(e.name)}：${h(E.formatSets(e.sets))}</li>`).join('')}</ol><div class="lv-add-row"><button type="button" class="lv-primary" data-act="applyprop">反映する</button><button type="button" class="sub" data-act="dropprop">やめる</button></div></div>` : ''}
       <textarea id="lvChatInput" maxlength="12000" placeholder="例：今日は肩が少し痛い／ケーブルが空いてない／これよりインクラインの方が効く"></textarea>
-      <button type="button" class="lv-primary" data-act="send" id="lvSend">送信</button></div>`;
+      <div class="lv-send-row"><button type="button" class="lv-voice" data-act="voice" id="lvVoice" aria-label="声で伝える">🎤 声で伝える</button><button type="button" class="lv-primary" data-act="send" id="lvSend">送信</button></div>
+      <div class="small lv-muted" id="lvVoiceState" role="status" aria-live="polite"></div></div>`;
   }
   function currentPlanForChat() {
     const active = readActive();
@@ -576,6 +577,36 @@
     const rows = E.compareSession({ store: last.store, exercises: last.exercises.map(e => ({ name: e.name, sets: e.sets.map(s => ({ ...s, done: true })) })) }, before);
     const cnt = k => rows.filter(r => r.result === k).length, kinds = ['更新', '維持', '予定どおり', '予定未達', '前回未満', '初回'].filter(k => cnt(k));
     return `結論：${md(last.date)}（${E.storeLabel(last.store)}・${E.PART_LABELS[last.part]}）は前回（${md(prevSame.date)}）と比べて、${kinds.map(k => `${k}${cnt(k)}`).join('・')}種目です。\n` + rows.map(r => `${r.exercise}：${r.result}｜${r.detail}`).join('\n') + '\n※マシンは同店舗・同機器、ダンベルは店舗共通で比較しています。';
+  }
+  /* ---------- 声で伝える：録音→AIサーバーで文字にする→そのまま送信 ---------- */
+  const voice = { rec: null, chunks: [], timer: null, started: 0 };
+  function voiceState(text) { const el = $('lvVoiceState'); if (el) el.textContent = text; const b = $('lvVoice'); if (b) { b.classList.toggle('on', !!voice.rec); b.textContent = voice.rec ? '■ 止めて送る' : '🎤 声で伝える'; } }
+  async function toggleVoice() {
+    if (voice.rec) { voice.rec.stop(); return; }
+    if (!navigator.mediaDevices || !window.MediaRecorder) { toast('この端末のブラウザは録音に対応していません。キーボードのマイクで入力してください'); return; }
+    if (!canAutoAi() && !ensureAiConsent()) return;
+    let stream; try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { toast('マイクの使用が許可されていません（設定でマイクを許可してください）'); return; }
+    const type = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm'].find(t => MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(t)) || '';
+    const rec = type ? new MediaRecorder(stream, { mimeType: type }) : new MediaRecorder(stream);
+    voice.rec = rec; voice.chunks = []; voice.started = Date.now();
+    rec.ondataavailable = e => { if (e.data && e.data.size) voice.chunks.push(e.data); };
+    rec.onstop = async () => {
+      clearInterval(voice.timer); stream.getTracks().forEach(t => t.stop()); voice.rec = null;
+      const blob = new Blob(voice.chunks, { type: rec.mimeType || type || 'audio/mp4' });
+      if (blob.size < 1000) { voiceState('録音が短すぎました。もう一度お試しください'); return; }
+      voiceState('文字にしています…');
+      try {
+        const dataUrl = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(blob); });
+        const body = await aiPost({ kind: 'voice_transcribe', audio: dataUrl }, 45000);
+        const text = String(body.text || '').trim();
+        if (!text) { voiceState('声を聞き取れませんでした。もう一度お試しください'); return; }
+        voiceState(`聞き取った内容：${text}`);
+        sendChat(text);
+      } catch (e) { voiceState(`文字にできませんでした：${e.message}`); }
+    };
+    rec.start(1000);
+    voice.timer = setInterval(() => { const sec = Math.round((Date.now() - voice.started) / 1000); voiceState(`録音中… ${sec}秒（最大90秒。終わったら「止めて送る」）`); if (sec >= 90 && voice.rec) voice.rec.stop(); }, 500);
+    voiceState('録音中… 0秒');
   }
   async function sendChat(text) {
     const raw = String(text ?? (($('lvChatInput') || {}).value || '')).trim(); if (!raw) return;
@@ -734,6 +765,7 @@
         writeCoach(cc => { cc.swaps = [...(cc.swaps || []), { date: today(), store, from: cur.name, to: v }].slice(-50); });
         toast(`「${cur.name}」を「${v}」に入れ替えました`); break; }
       case 'keepex': edit(t => { t.exercises[ei].stallDismissed = true; }); break;
+      case 'voice': toggleVoice(); break;
       case 'restedit': { const cur = (readActive() || ui.plan).exercises[ei]; const sec = prompt('この種目のレスト（秒）', cur.restSec); if (sec && +sec > 0) edit((t) => { t.exercises[ei].restSec = Math.min(600, Math.round(+sec)); }); break; }
       case 'restpause': { const r = readRest(); if (!r) break; if (r.pausedLeft != null) { r.endAt = Date.now() + r.pausedLeft * 1000; r.pausedLeft = null; } else r.pausedLeft = restLeft(r); localStorage.setItem(restKey(), JSON.stringify(r)); renderRest(); break; }
       case 'restplus': { const r = readRest(); if (!r) break; if (r.pausedLeft != null) r.pausedLeft += 30; else r.endAt += 30000; localStorage.setItem(restKey(), JSON.stringify(r)); renderRest(); break; }

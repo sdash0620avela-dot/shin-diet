@@ -81,6 +81,30 @@ function cleanWorkoutExercises(items) {
   })).filter(item => item.name || item.equipment || item.weight !== null || item.reps !== null || item.sets !== null || item.note);
 }
 
+// 声で伝える：音声を文字にする（OpenAI /v1/audio/transcriptions）。新しいモデルが使えない時は従来のモデルへ
+const TRANSCRIBE_MODELS = ['gpt-transcribe', 'gpt-4o-mini-transcribe', 'whisper-1'];
+async function transcribeVoice(env, body) {
+  const m = /^data:(audio\/[a-z0-9.+-]+)(?:;[^,]*)?;base64,([A-Za-z0-9+/=]+)$/i.exec(String(body.audio || ''));
+  if (!m) return { status: 400, error: '音声データがありません。', reason: 'no_audio' };
+  const bin = atob(m[2]); if (bin.length > 8_000_000) return { status: 413, error: '録音が長すぎます（90秒以内）。', reason: 'too_large' };
+  const bytes = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  const mime = m[1].toLowerCase(), ext = /mp4|m4a|aac/.test(mime) ? 'm4a' : /webm/.test(mime) ? 'webm' : /ogg/.test(mime) ? 'ogg' : /wav/.test(mime) ? 'wav' : 'mp3';
+  const models = [env.TRANSCRIBE_MODEL, ...TRANSCRIBE_MODELS].filter((x, i, a) => x && a.indexOf(x) === i);
+  let last = null;
+  for (const model of models) {
+    const form = new FormData();
+    form.append('file', new Blob([bytes], { type: mime }), `voice.${ext}`);
+    form.append('model', model); form.append('language', 'ja'); form.append('response_format', 'json');
+    form.append('prompt', '筋トレの相談。本店、塩田店、レッグプレス、レッグエクステンション、ラットプルダウン、ペックフライ、準備セット、本セット、RIR');
+    const response = await fetch('https://api.openai.com/v1/audio/transcriptions', { method: 'POST', headers: { 'Authorization': `Bearer ${env.OPENAI_API_KEY}` }, body: form });
+    const data = await response.json().catch(() => null);
+    if (response.ok && data && typeof data.text === 'string') return { status: 200, text: data.text.trim().slice(0, 2000), model };
+    last = { response, data };
+    const code = data?.error?.code || '', msg = String(data?.error?.message || '');
+    if (!(response.status === 404 || code === 'model_not_found' || /model/i.test(msg))) break; // モデル以外の失敗は次のモデルを試さない
+  }
+  return { status: 502, error: '音声を文字にできませんでした。もう一度お試しください。', reason: last?.data?.error?.code || `http_${last?.response?.status || 0}` };
+}
 async function openAIResponse(env, payload, models = AI_MODELS) {
   let result;
   for (let attempt = 0; attempt < models.length; attempt++) {
@@ -294,7 +318,7 @@ export default {
     let body;
     try { body = await request.json(); } catch { return json({ error: '送信内容を読み取れませんでした。' }, 400, origin); }
     if (body.kind === 'server_time') return json({ server_time: new Date().toISOString() }, 200, origin);
-    const aiKind = ['coach_chat', 'workout_plan', 'workout_chat', 'workout_import', 'workout_review'].includes(body.kind) ? 'coach' : 'photo';
+    const aiKind = ['coach_chat', 'workout_plan', 'workout_chat', 'workout_import', 'workout_review', 'voice_transcribe'].includes(body.kind) ? 'coach' : 'photo';
     const limiter = aiKind === 'coach' ? env.AI_CHAT_RATE_LIMITER : env.PHOTO_RATE_LIMITER;
     if (!limiter) return json({ error: 'AI機能の利用制限設定が未完了です。' }, 503, origin);
     const rateLimit = await limiter.limit({ key: authUser.id });
@@ -309,6 +333,12 @@ export default {
         const result = await coachReply(env, body);
         if (result.status !== 200) console.error(JSON.stringify({ event: 'coach_error', status: result.status, reason: result.reason || 'validation', request_id: result.requestId || '', user_id: authUser.id }));
         return json(result.status === 200 ? { answer: result.answer } : { error: result.error, reason: result.reason }, result.status, origin);
+      }
+      if (body.kind === 'voice_transcribe') {
+        stage = 'voice_transcribe';
+        const result = await transcribeVoice(env, body);
+        console.log(JSON.stringify({ event: 'voice_transcribe', status: result.status, model: result.model || null, reason: result.reason || null, user_id: authUser.id }));
+        return json(result.status === 200 ? { text: result.text, model: result.model } : { error: result.error, reason: result.reason }, result.status, origin);
       }
       if (body.kind === 'workout_import') {
         stage = 'coach_import';

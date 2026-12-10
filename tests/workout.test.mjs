@@ -133,8 +133,9 @@ test('AI output validation: excluded/missing removed, absurd weights corrected, 
     { name: 'バーベルベントオーバーロウ', sets: [{ type: 'main', weight: 60, reps: 8 }], restSec: 120, reason: '', isNew: false, newReason: '' },
     { name: 'シーテッドロー', sets: [{ type: 'warmup', weight: 45, reps: 8 }, { type: 'main', weight: 200, reps: 12 }], restSec: 135, reason: 'x', isNew: false, newReason: '' }
   ] }, local, a, {}, {}, []);
-  assert.deepEqual(v.exercises.map(e => e.name), ['シーテッドロー']);
-  const main = v.exercises[0].sets.filter(x => x.type === 'main');
+  const names = v.exercises.map(e => e.name);
+  assert.ok(names.includes('シーテッドロー') && !names.includes('マシンプルオーバー') && !names.includes('バーベルベントオーバーロウ'), names.join()); // 除外・設備なしは外す（前回の構成の種目はAIが外しても戻す）
+  const main = v.exercises.find(e => e.name === 'シーテッドロー').sets.filter(x => x.type === 'main');
   assert.deepEqual(main.map(x => x.weight), [67.5, 67.5, 67.5]); // 最新実績（11/25 67.5×12・67.5×11・60×13）基準。60×13は上限13回到達で重量アップ
   assert.ok(v.fixes.some(f => /説明できない/.test(f)));
   assert.equal(E.validatePlan({ exercises: [] }, local, a), null);
@@ -248,12 +249,16 @@ test('v23.1 AI weight not explained by the latest record (e.g. 190kg) is replace
   assert.ok(lp.sets.filter(x => x.type === 'main').every(x => x.weight <= 175)); // 最新170kgから1段階まで（190kgは不採用）
   assert.ok(lc.sets.filter(x => x.type === 'main').every(x => x.weight >= 70));
   assert.equal(lp.isNew, false); assert.equal(lc.isNew, false);
-  assert.equal(v.fixes.length, 2);
+  assert.equal(v.fixes.filter(f => /説明できない/.test(f)).length, 2);
+  assert.ok(v.exercises.some(e => e.name === 'レッグエクステンション') && v.fixes.some(f => /レッグエクステンション：前回の構成の種目のためメニューに戻しました/.test(f))); // AIが外した主力種目は戻す
 });
 
 test('v23.3 longer time adds different exercises, never just more sets of the same exercise', () => {
   const rec = toRecord(CONFIRMED_SESSIONS[0]);
-  const plans = [45, 60, 75, 90].map(m => E.planSession({ store: 'shioda', part: 'legs', records: [rec], today: '2026-11-28', minutes: m, profile: E.DEFAULT_PROFILE }));
+  // 本人が以前に実施した脚の種目（カーフプレス・アダクション）がある履歴。時間を延ばすと、それらが足される
+  const S = (w, r) => ({ type: 'main', weight: w, reps: r, done: true });
+  const older = ['2026-11-03', '2026-11-10'].map(d => ({ date: d, workoutSessions: [{ id: d, status: 'finished', store: 'shioda', part: 'legs', startedAt: d + 'T08:00:00Z', finishedAt: d + 'T09:00:00Z', exercises: [{ name: 'カーフプレス', sets: [S(100, 15), S(100, 15)] }, { name: 'アダクション', sets: [S(80, 15), S(80, 15)] }, { name: 'レッグプレス', sets: [S(160, 15)] }] }] }));
+  const plans = [45, 60, 75, 90].map(m => E.planSession({ store: 'shioda', part: 'legs', records: [...older, rec], today: '2026-11-28', minutes: m, profile: E.DEFAULT_PROFILE }));
   const counts = plans.map(p => p.exercises.length);
   for (let i = 1; i < counts.length; i++) assert.ok(counts[i] >= counts[i - 1], counts.join());
   assert.ok(counts[3] > counts[0], counts.join());
@@ -262,7 +267,7 @@ test('v23.3 longer time adds different exercises, never just more sets of the sa
   // 腰痛の既往がある本人には、腰に負担のある種目（スクワット）を自動では足さない
   assert.ok(!plans[3].exercises.some(e => e.name === 'スクワット'));
   // 保存済み（AI）メニューを延ばす場合も、セットではなく種目を足す
-  const a = E.analyze([rec], '2026-11-28');
+  const a = E.analyze([...older, rec], '2026-11-28');
   const ai = { store: 'shioda', part: 'legs', minutes: 60, exercises: plans[0].exercises };
   const longer = E.fitPlanToTime(ai, 90, a, { profile: E.DEFAULT_PROFILE });
   assert.ok(longer.exercises.length > ai.exercises.length);
@@ -351,7 +356,9 @@ test('no record at this store: never claims 未実施; shows other store record 
 });
 
 test('破損名を除外して理由を残し、実績から時間を補う', () => {
-  const a = E.analyze(confirmed, TODAY);
+  // 時間を補う種目は本人が2回以上実施した種目だけ（12/10本人指示）。背中の記録を2回分にする
+  const back2 = { ...toRecord(CONFIRMED_SESSIONS[2]), date: '2026-11-18' }; back2.workoutSessions = back2.workoutSessions.map(x => ({ ...x, id: 'back-2' }));
+  const a = E.analyze([back2, ...confirmed], TODAY);
   const base = E.planSession({store:'shioda', part:'back', analysis:a, today:TODAY});
   const invalid = ['「6', '', '123'].map(name => ({name, sets:[]}));
   const checked = E.validatePlan({exercises:[...invalid,...base.exercises.slice(0,3)]}, base, a);
@@ -446,4 +453,65 @@ test('stall: 4+ records and no new e1RM best in the last 3 → stalled; swap opt
   const nx = E.swapExercise(a, 'honten', 'ペックフライ', opts[0].name, {});
   assert.match(nx.reason, /停滞していた「ペックフライ」と入れ替え/);
   assert.ok(nx.sets.some(x => x.type === 'main'));
+});
+
+test('user report 12/10: legs menu keeps レッグエクステンション\'s heavy sets; never-done exercises are not auto-added; trimming drops rarely-done exercises first', () => {
+  const S = (w, r, t = 'main') => ({ type: t, weight: w, reps: r, done: true });
+  const day = (d, ex) => ({ date: d, workoutSessions: [{ id: d, status: 'finished', store: 'shioda', part: 'legs', startedAt: d + 'T08:00:00Z', finishedAt: d + 'T09:15:00Z', exercises: ex }] });
+  const recs = [
+    day('2026-11-28', [{ name: 'レッグプレス', sets: [S(170, 15), S(170, 12)] }, { name: 'ヒップスラスト', sets: [S(10, 20, 'warmup'), S(20, 15), S(30, 10), S(30, 15)] }, { name: 'レッグエクステンション', sets: [S(80, 12), S(90, 10), S(100, 10)] }]),
+    day('2026-12-04', [{ name: 'レッグプレス', sets: [S(170, 15), S(175, 12), S(170, 12)] }, { name: 'レッグカール', sets: [S(80, 12), S(80, 11), S(80, 12)] }, { name: 'レッグエクステンション', sets: [S(80, 12), S(90, 10), S(100, 11), S(100, 11), S(80, 15)] },
+      { name: 'アブダクション', sets: [S(100, 15), S(100, 16)] }, { name: '片足レッグプレス', sets: [S(15, 10, 'warmup'), S(30, 12), S(37.5, 10), S(30, 12)] }])];
+  const a = E.analyze(recs, '2026-12-10');
+  for (const m of [45, 60, 75, 90]) {
+    const p = E.planSession({ store: 'shioda', part: 'legs', analysis: a, today: '2026-12-10', minutes: m });
+    const le = p.exercises.find(e => e.name === 'レッグエクステンション');
+    assert.ok(le, `${m}分：レッグエクステンションがある`);
+    const w = le.sets.filter(x => x.type === 'main').map(x => x.weight);
+    assert.ok(w.some(x => x >= 100), `${m}分：100kgのセットを残す ${w}`);
+    assert.ok(!p.exercises.some(e => ['スクワット', 'ヒップアダクション', 'ブルガリアンスクワット', 'ランジ'].includes(e.name)), `${m}分：やったことのない種目は足さない ${p.exercises.map(e => e.name)}`);
+  }
+  const p45 = E.planSession({ store: 'shioda', part: 'legs', analysis: a, today: '2026-12-10', minutes: 45 });
+  const le45 = p45.exercises.find(e => e.name === 'レッグエクステンション').sets.filter(x => x.type === 'main').length;
+  assert.ok(le45 >= 3, `45分でもレッグエクステンションを2セットに削らない（${le45}）`);
+});
+
+test('AI plan cannot cut main sets, drop core exercises, or add exercises the user does not do (12/10)', () => {
+  const S = (w, r) => ({ type: 'main', weight: w, reps: r, done: true });
+  const day = d => ({ date: d, workoutSessions: [{ id: d, status: 'finished', store: 'shioda', part: 'legs', startedAt: d + 'T08:00:00Z', finishedAt: d + 'T09:00:00Z',
+    exercises: [{ name: 'レッグプレス', sets: [S(170, 12), S(170, 12)] }, { name: 'レッグエクステンション', sets: [S(80, 12), S(90, 10), S(100, 11), S(100, 11), S(80, 15)] }, { name: 'アブダクション', sets: [S(100, 15), S(100, 15)] }] }] });
+  const a = E.analyze([day('2026-11-27'), day('2026-12-04')], '2026-12-10');
+  const local = E.planSession({ store: 'shioda', part: 'legs', analysis: a, today: '2026-12-10', minutes: 60 });
+  const le = local.exercises.find(e => e.name === 'レッグエクステンション');
+  const v = E.validatePlan({ exercises: [
+    { name: 'レッグプレス', sets: local.exercises.find(e => e.name === 'レッグプレス').sets },
+    { name: 'レッグエクステンション', sets: le.sets.filter(x => x.type === 'main').slice(0, 2) },
+    { name: 'ヒップスラスト', sets: [{ type: 'main', weight: 30, reps: 12 }] }] }, local, a, {}, null, null);
+  const names = v.exercises.map(e => e.name);
+  assert.equal(v.exercises.find(e => e.name === 'レッグエクステンション').sets.filter(x => x.type === 'main').length, 5);
+  assert.ok(!names.includes('ヒップスラスト'), names.join());
+  assert.ok(names.includes('アブダクション'), names.join()); // 続けている種目をAIが外したら戻す
+});
+
+test('worker voice_transcribe: audio → text (ja), falls back to the next model when a model is unavailable', async () => {
+  const { default: worker } = await import('../api/analyze-meal.js');
+  const realFetch = globalThis.fetch; const seen = [];
+  globalThis.fetch = async (url, init) => {
+    if (String(url).includes('/auth/v1/user')) return new Response(JSON.stringify({ id: 'u' }), { status: 200 });
+    const model = init.body.get('model'); seen.push({ url: String(url), model, lang: init.body.get('language'), file: init.body.get('file') });
+    if (model === 'gpt-transcribe') return new Response(JSON.stringify({ error: { code: 'model_not_found', message: 'The model does not exist' } }), { status: 404 });
+    return new Response(JSON.stringify({ text: ' 今日は塩田でレッグエクステンションを多めにしたい ' }), { status: 200 });
+  };
+  try {
+    const audio = 'data:audio/mp4;base64,' + Buffer.from('x'.repeat(2000)).toString('base64');
+    const res = await worker.fetch(new Request('https://w/', { method: 'POST', headers: { Origin: 'http://localhost:8000', Authorization: 'Bearer t', 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'voice_transcribe', audio }) }),
+      { OPENAI_API_KEY: 'k', SUPABASE_URL: 'https://s', SUPABASE_PUBLISHABLE_KEY: 'p', AI_CHAT_RATE_LIMITER: { limit: async () => ({ success: true }) }, PHOTO_RATE_LIMITER: { limit: async () => ({ success: true }) } });
+    const j = await res.json();
+    assert.equal(res.status, 200); assert.equal(j.text, '今日は塩田でレッグエクステンションを多めにしたい'); assert.equal(j.model, 'gpt-4o-mini-transcribe');
+    assert.ok(seen.every(c => c.url === 'https://api.openai.com/v1/audio/transcriptions' && c.lang === 'ja'));
+    assert.equal(seen[0].file.name, 'voice.m4a');
+    const bad = await worker.fetch(new Request('https://w/', { method: 'POST', headers: { Origin: 'http://localhost:8000', Authorization: 'Bearer t', 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'voice_transcribe', audio: 'x' }) }),
+      { OPENAI_API_KEY: 'k', SUPABASE_URL: 'https://s', SUPABASE_PUBLISHABLE_KEY: 'p', AI_CHAT_RATE_LIMITER: { limit: async () => ({ success: true }) }, PHOTO_RATE_LIMITER: { limit: async () => ({ success: true }) } });
+    assert.equal(bad.status, 400);
+  } finally { globalThis.fetch = realFetch; }
 });
