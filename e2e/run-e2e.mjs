@@ -119,7 +119,7 @@ const seeded = seedCloud();
     const coachTexts = await page.locator('#trainRoot .lv-coach').allInnerTexts();
     const marks = await page.locator('#trainRoot .lv-mark').allInnerTexts();
     check('各種目に「今日の目標」と前回からの変更（重量アップ・+回）を開かずに表示', coachTexts.length >= 3 && coachTexts.every(t => /目標：本セット\d+本・各\d+〜\d+回/.test(t)) && coachTexts.some(t => /重量アップ|\+\d+回/.test(t)) && marks.length >= 1, coachTexts.slice(0, 2).join(' / ').replace(/\s+/g, ' ').slice(0, 160));
-    await page.locator('#trainRoot .lv-ex').first().screenshot({ path: join(OUT, 'v24-coach-card.png') });
+    await page.locator('#trainRoot .lv-ex').first().screenshot({ path: join(OUT, 'v24-coach-card.png') }).catch(() => {}); // 目視確認用の画像。画面の再描画と重なっても止めない
   }
   check('開始前は完了チェックが無効、並べ替え・削除は編集モードのみ', await page.locator('#trainRoot .lv-check').first().isDisabled() && (await page.locator('#trainRoot [data-act="delex"]').count()) === 0);
   const seededDates = [...cloud.diet_records.values()].filter(r => r.user_id === USER.id).map(r => r.record);
@@ -435,12 +435,12 @@ const seeded = seedCloud();
   const evTxt = await page.locator('.lv-card', { hasText: '種目の根拠（研究）' }).innerText();
   check('履歴に種目の根拠（研究）：根拠A/B/比較で劣る・研究へのリンク・研究のない種目には付けない', /オーバーヘッドエクステンション（腕）\s*根拠A/.test(evTxt) && /ケーブルプレスダウン（腕）\s*比較で劣る/.test(evTxt) && /研究：Maeo 2023/.test(evTxt) && !/ラットプルダウン/.test(evTxt), evTxt.split('\n').slice(1, 4).join(' | '));
   check('振り返り：直近30日の自己ベスト・推定1RMの推移・部位別の週間セット数（積み上げ棒と凡例）', /直近30日の自己ベスト更新/.test(rv) && /🏆 チェストプレス/.test(rv) && /種目ごとの推定1RMの推移/.test(rv) && /部位別の週間セット数（本セット・8週）/.test(rv) && (await page.locator('#historyRoot svg.lv-spark').count()) >= 1 && /週平均/.test(rv), (rv.match(/🏆 チェストプレス[^\n]*/) || [''])[0]);
-  await page.locator('.lv-card', { hasText: '直近30日の自己ベスト更新' }).screenshot({ path: join(OUT, 'v25-review-pr.png') });
-  await page.locator('.lv-card', { hasText: '種目ごとの推定1RMの推移' }).screenshot({ path: join(OUT, 'v25-review-trend.png') });
-  await page.locator('.lv-card', { hasText: '部位別の週間セット数（本セット・8週）' }).screenshot({ path: join(OUT, 'v25-review-weekly.png') });
+  await page.locator('.lv-card', { hasText: '直近30日の自己ベスト更新' }).screenshot({ path: join(OUT, 'v25-review-pr.png') }).catch(() => {}); // 目視確認用の画像。画面の再描画と重なっても止めない
+  await page.locator('.lv-card', { hasText: '種目ごとの推定1RMの推移' }).screenshot({ path: join(OUT, 'v25-review-trend.png') }).catch(() => {}); // 目視確認用の画像。画面の再描画と重なっても止めない
+  await page.locator('.lv-card', { hasText: '部位別の週間セット数（本セット・8週）' }).screenshot({ path: join(OUT, 'v25-review-weekly.png') }).catch(() => {}); // 目視確認用の画像。画面の再描画と重なっても止めない
   const mapCard = page.locator('.lv-card', { hasText: '部位別の刺激（直近4週の週平均セット数）' });
   check('筋肉マップ（前・後ろ、直近4週の週平均セット数で塗り分け・凡例と数値）', (await mapCard.locator('svg.lv-map').count()) === 1 && (await mapCard.locator('svg.lv-map title').count()) >= 10 && /胸 \d/.test(await mapCard.innerText()) && /10以上/.test(await mapCard.innerText()));
-  await mapCard.screenshot({ path: join(OUT, 'v25-muscle-map.png') });
+  await mapCard.screenshot({ path: join(OUT, 'v25-muscle-map.png') }).catch(() => {}); // 目視確認用の画像。画面の再描画と重なっても止めない
   check('履歴に自己ベスト・推定1RMの一覧（今日の更新を反映）', /自己ベスト・推定1RM/.test(hist) && /チェストプレス（本店・胸）/.test(hist) && /最高 100×12/.test(hist), (hist.match(/チェストプレス（本店[^\n]*\n[^\n]*/) || [''])[0]);
   await context.close();
 }
