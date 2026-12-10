@@ -375,6 +375,26 @@ const seeded = seedCloud();
   await context.close();
 }
 {
+  // 停滞したら入れ替え候補を出し、押した時だけ入れ替える（再読み込みでも戻らない）
+  const { context, page } = await newDevice();
+  await page.goto(BASE); await ready(page);
+  await page.evaluate(() => { const k = 'shinDiet:e2e-owner:records'; const r = JSON.parse(localStorage.getItem(k) || '[]');
+    ['2026-10-01', '2026-10-08', '2026-10-15', '2026-10-22', '2026-10-29'].forEach((d, i) => r.push({ date: d, updatedAt: new Date().toISOString(), workoutSessions: [{ id: 'stall-' + d, status: 'finished', store: 'shioda', part: 'arms', startedAt: d + 'T08:00:00Z', finishedAt: d + 'T09:00:00Z',
+      exercises: [{ name: 'EZバーカール', sets: [{ type: 'main', weight: 30, reps: 10, done: true }, { type: 'main', weight: 30, reps: [11, 10, 10, 9, 10][i], done: true }] }] }] }));
+    localStorage.setItem(k, JSON.stringify(r)); });
+  await page.click('#trainRoot [data-act="store"][data-v="shioda"]'); await page.click('#trainRoot [data-act="part"][data-v="arms"]'); await page.locator('#trainRoot .lv-ex').first().waitFor();
+  const ez = page.locator('#trainRoot .lv-ex', { hasText: 'EZバーカール' }).first();
+  const stallText = (await ez.locator('.lv-stall').count()) ? await ez.locator('.lv-stall').innerText() : '';
+  check('停滞（最近3回更新なし）の種目に、理由と同じ動きの入れ替え候補を表示（自動では入れ替えない）', /停滞：最近3回、推定1RMの更新なし/.test(stallText) && /入れ替える/.test(stallText) && /維持も成果/.test(stallText) && await page.evaluate(() => WorkoutUI._ui.plan.exercises.some(e => e.name === 'EZバーカール')), stallText.replace(/\s+/g, ' ').slice(0, 140));
+  const alt = await ez.locator('[data-act="swapex"]').first().getAttribute('data-v');
+  await ez.locator('[data-act="swapex"]').first().click(); await page.waitForTimeout(500);
+  const afterSwap = await page.evaluate(() => WorkoutUI._ui.plan.exercises.map(e => e.name));
+  await page.reload(); await ready(page);
+  const afterReload = await page.locator('#trainRoot .lv-ex-title').allInnerTexts();
+  check('「入れ替える」で入れ替わり、再読み込み後も元の種目は戻らない', afterSwap.includes(alt) && !afterSwap.includes('EZバーカール') && afterReload.some(t => t.includes(alt)) && !afterReload.some(t => t.includes('EZバーカール')), `${alt} / ${afterReload.length}種目`);
+  await context.close();
+}
+{
   // 報告の再現：前回記録のある自重種目（自重ディップス）を含む腕トレを「保存して終了」できる
   const { context, page } = await newDevice();
   await page.goto(BASE); await ready(page);

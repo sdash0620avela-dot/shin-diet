@@ -520,6 +520,38 @@
     return { target, lines, marks, hasPrev: true };
   }
 
+  /* ---------- 停滞の判定と入れ替え候補 ----------
+   * 停滞：同じ店舗・同じ機器の記録が4回以上あり、最近3回の推定1RMの最高が、それより前の最高を1%以上上回っていない
+   * 減量中は維持も成果のため、自動では入れ替えない（本人が「入れ替える」を押した時だけ） */
+  function stallFor(analysis, store, name) {
+    const ref = latestFor(analysis, store, name), st = ref.stat;
+    const tops = st ? st.exposures.filter(x => x.top && x.top.e1rm) : [];
+    if (tops.length < 4) return { stalled: false, count: tops.length };
+    const recent = tops.slice(-3), before = tops.slice(0, -3);
+    const bestBefore = before.reduce((b, x) => !b || x.top.e1rm > b.top.e1rm ? x : b, null), bestRecent = Math.max(...recent.map(x => x.top.e1rm));
+    const stalled = bestRecent <= bestBefore.top.e1rm * 1.01;
+    return { stalled, count: tops.length, best: `${bestBefore.top.weight}×${bestBefore.top.reps}（${bestBefore.date.slice(5).replace('-', '/')}）`, recent: recent.map(x => `${x.date.slice(5).replace('-', '/')} ${x.top.weight}×${x.top.reps}`) };
+  }
+  function swapOptions(analysis, store, part, name, planNames, ctxIn) {
+    const c = ctxIn || {}, n = canonicalName(name), entry = exactEntry(n) || guessEntry(n), moves = (entry && entry.moves) || [];
+    const prefs = prefsNormalized(c.prefs), profile = profileNormalized(c.profile), ratings = ratingsNormalized(c.ratings), eqp = storeEquipment(store, c.prefs);
+    const ctx = { excluded: new Set([...(profile.excluded || []), ...prefs.avoid].map(canonicalName)), missing: new Set(eqp.missing.map(canonicalName)), ratings };
+    const inPlan = new Set((planNames || []).map(variantKey));
+    return CATALOG.filter(x => x.part === ((entry && entry.part) || part) && variantKey(x.name) !== variantKey(n) && !inPlan.has(variantKey(x.name)) && x.moves.some(m => moves.includes(m)))
+      .filter(x => !exerciseExcluded(x.name, ctx) && painHit(x.name, c.pain || {}) < 6 && (ratingFor(x.name, ratings, 'effect') || {}).value !== 'low' && !/low|exclude/.test((ratingFor(x.name, ratings, 'priority') || {}).value || ''))
+      .map(x => { const ref = latestFor(analysis, store, x.name), good = (ratingFor(x.name, ratings, 'effect') || {}).value === 'good';
+        return { name: x.name, score: (ref.exposure ? 2 : 0) + (good ? 2 : 0) + (x.equip !== (entry && entry.equip) ? 1 : 0),
+          basis: `${ref.exposure ? `前回 ${ref.exposure.date.slice(5).replace('-', '/')} ${formatSets(ref.exposure.main)}` : 'この店舗の記録なし（準備セットで重さを決める）'}${good ? '・よく効くと評価済み' : ''}` }; })
+      .sort((a, b) => b.score - a.score).slice(0, 2);
+  }
+  function swapExercise(analysis, store, oldName, newName, ctxIn) {
+    const c = ctxIn || {}, ref = latestFor(analysis, store, newName), entry = exactEntry(newName) || guessEntry(newName);
+    const mains = ref.exposure ? progressMain(ref.exposure.main, newName, ref.stat, { hold: (c.fatigue || 0) >= 4 }).sets : Array.from({ length: 3 }, () => ({ type: 'main', weight: null, reps: entry ? entry.reps[0] : 12 }));
+    return { id: uid(), name: newName, part: (entry || {}).part || '', equip: equipOf(newName), restSec: restFor(store, newName), isNew: !hasHistory(analysis, newName), atStore: true,
+      sets: [...designWarmups(newName, mains, ref.exposure, []), ...mains], last: ref.exposure ? formatSets(ref.exposure.sets) : '', lastDate: ref.exposure ? ref.exposure.date : '',
+      reason: `停滞していた「${oldName}」と入れ替え（同じ動きで刺激を変える）。${ref.exposure ? `基準：${ref.exposure.date.slice(5).replace('-', '/')}の${formatSets(ref.exposure.main)}（最新の実績）。` : 'この店舗の記録がない種目です。準備セットで重量を確認してください。'}` };
+  }
+
   function formatSets(sets) { return (sets || []).map(s => `${s.type === 'warmup' ? '準' : ''}${s.weight ?? '未定'}×${s.reps}`).join('、'); }
 
   /* ---------- セット単位の計画（即時・オフライン） ----------
@@ -839,7 +871,7 @@
     const stats = relevant.sort((a, b) => a.daysSince - b.daysSince).slice(0, 30).map(s => ({
       exercise: s.name, weightMode: EQUIP[s.equip] ? EQUIP[s.equip].label : s.equip, store: s.key.startsWith('*|') ? '共通' : storeLabel(s.store), sessions: s.count, daysSince: s.daysSince,
       best: s.best ? `${s.best.weight}×${s.best.reps}（${s.best.date}）` : null, first: s.first && s.first.top ? `${s.first.date} ${s.first.top.weight}×${s.first.top.reps}` : null,
-      growthPctPerWeek: s.growthPctPerWeek, latest: { date: s.last.date, store: s.last.store ? storeLabel(s.last.store) : '店舗未記録', sets: formatSets(s.last.sets) },
+      growthPctPerWeek: s.growthPctPerWeek, stalled: (() => { try { return stallFor(analysis, store, s.name).stalled; } catch (e) { return false; } })(), latest: { date: s.last.date, store: s.last.store ? storeLabel(s.last.store) : '店舗未記録', sets: formatSets(s.last.sets) },
       older: s.recent.slice(0, -1).map(x => ({ date: x.date, sets: formatSets(x.sets) }))
     }));
     const partHistory = analysis.sessions.filter(s => s.part === part).slice(-5).map(s => ({ date: s.date, store: storeLabel(s.store), minutes: s.minutes, fatigue: s.fatigue, exercises: s.exercises.map(e => `${e.name}：${formatSets(e.sets)}`) }));
@@ -1063,6 +1095,6 @@
 
   const api = { ENGINE_VERSION, fitPlanToTime, normName, hasHistory, latestFor, designWarmups, STORES, PARTS, PART_LABELS, ROTATION, EQUIP, CATALOG, DEFAULT_PROFILE, DEFAULT_RATINGS, STORE_EQUIPMENT, REST, normalizeStore, storeLabel, catalogEntry, exactEntry, guessEntry, canonicalName, equipOf, kindOf, inferPart, weightKey,
     parsePain, parseFreeText, parseImport, planFromImport, extractSessions, analyze, recommendPart, prefsNormalized, profileNormalized, ratingsNormalized, storeEquipment, planSession, progressMain, orderForFlow, estimateSeconds,
-    validatePlan, aiContext, localChat, applyPreferenceChanges, applyRatings, newSession, sessionExercise, summarizeSession, compareSession, localReview, planIntent, planStats, evidenceFor, coachFor, caloriesFor, sessionRecordFields, planText, formatSets, e1rm };
+    validatePlan, aiContext, localChat, applyPreferenceChanges, applyRatings, newSession, sessionExercise, summarizeSession, compareSession, localReview, planIntent, planStats, evidenceFor, coachFor, stallFor, swapOptions, swapExercise, caloriesFor, sessionRecordFields, planText, formatSets, e1rm };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.WorkoutEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

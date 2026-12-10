@@ -430,3 +430,20 @@ test('user rule 12/10 (2): only ONE challenge set (+1 rep) per exercise, never +
     { type: 'main', weight: 67.5, reps: 12, plannedWeight: 67.5, plannedReps: 13, challenge: true, done: true }, { type: 'main', weight: 67.5, reps: 11, plannedWeight: 67.5, plannedReps: 11, done: true }, { type: 'main', weight: 60, reps: 13, plannedWeight: 60, plannedReps: 13, done: true }] }] };
   assert.notEqual(E.compareSession(s, a)[0].result, '予定未達');
 });
+
+test('stall: 4+ records and no new e1RM best in the last 3 → stalled; swap options share the movement and respect equipment/exclusions', () => {
+  const S = (w, r) => ({ type: 'main', weight: w, reps: r, done: true });
+  const recs = ['2026-11-05', '2026-11-12', '2026-11-19', '2026-11-26', '2026-12-03'].map((d, i) => ({ date: d, workoutSessions: [{ id: d, status: 'finished', store: 'honten', part: 'chest', startedAt: d + 'T08:00:00Z', finishedAt: d + 'T09:00:00Z',
+    exercises: [{ name: 'ペックフライ', sets: [S(89, 12), S(89, [13, 12, 12, 11, 12][i])] }, { name: 'チェストプレス', sets: [S(82, 10 + i)] }] }] }));
+  const a = E.analyze(recs, '2026-12-10');
+  assert.equal(E.stallFor(a, 'honten', 'ペックフライ').stalled, true);
+  assert.equal(E.stallFor(a, 'honten', 'チェストプレス').stalled, false); // 伸びている種目は停滞ではない
+  assert.equal(E.stallFor(E.analyze(recs.slice(0, 3), '2026-12-10'), 'honten', 'ペックフライ').stalled, false); // 記録3回以下は判定しない
+  const opts = E.swapOptions(a, 'honten', 'chest', 'ペックフライ', ['ペックフライ', 'チェストプレス'], {});
+  assert.ok(opts.length >= 1 && opts.every(o => /フライ/.test(o.name) && o.name !== 'ペックフライ'), JSON.stringify(opts));
+  const ex = E.swapOptions(a, 'honten', 'chest', 'ペックフライ', [], { profile: { excluded: [opts[0].name] } });
+  assert.ok(!ex.some(o => o.name === opts[0].name)); // 除外種目は候補に出さない
+  const nx = E.swapExercise(a, 'honten', 'ペックフライ', opts[0].name, {});
+  assert.match(nx.reason, /停滞していた「ペックフライ」と入れ替え/);
+  assert.ok(nx.sets.some(x => x.type === 'main'));
+});

@@ -344,6 +344,15 @@
 
     return `<div class="lv-last">${main}</div>${other}${prompt}`;
   }
+  // 停滞の表示と入れ替え候補（本人が押した時だけ入れ替える。完了セットのある種目には出さない）
+  function stallHtml(e) {
+    if (e.stallDismissed || (e.sets || []).some(x => x.done)) return '';
+    const active = readActive(), plan = active || ui.plan, store = (plan || {}).store || ui.store, c = coach();
+    let st, opts; try { st = E.stallFor(analysis(), store, e.name); if (!st.stalled) return ''; opts = E.swapOptions(analysis(), store, (plan || {}).part || ui.part, e.name, (plan.exercises || []).map(x => x.name), { prefs: c.prefs, profile: c.profile, ratings: c.ratings, pain: E.parsePain(ui.pain || '') }); } catch (err) { return ''; }
+    return `<div class="lv-stall"><b>停滞：最近3回、推定1RMの更新なし</b><div class="small">最高 ${h(st.best)}／最近 ${h(st.recent.join('、'))}。減量中は維持も成果です。刺激を変えるなら同じ動きの種目に入れ替えられます。</div>
+      ${opts.map(o => `<div class="lv-stall-opt"><button type="button" class="lv-mini" data-act="swapex" data-v="${h(o.name)}">${h(o.name)}に入れ替える</button><span class="small lv-muted">${h(o.basis)}</span></div>`).join('')}
+      <button type="button" class="lv-link small" data-act="keepex">このまま続ける</button></div>`;
+  }
   // 今日の目標と前回からの変更（1回の描画で同じ種目を何度も計算しない）
   function coachInfo(e) {
     const active = readActive(), store = (active || ui.plan || {}).store || ui.store, key = `${analysis().totalSessions}|${store}|${e.id || e.name}|${JSON.stringify(e.sets.map(x => [x.type, x.plannedWeight ?? x.weight, x.plannedReps ?? x.reps]))}|${e.restSec}`;
@@ -360,6 +369,7 @@
     if (collapsed) return `<section class="lv-ex done" data-ei="${ei}">${head}<div class="lv-muted small">${e.sets.filter(x => x.done).map(x => `${wLabel(x.weight, e.equip)}×${x.reps}`).join('、')}</div></section>`;
     return `<section class="lv-ex ${all ? 'done' : ''}" data-ei="${ei}">${head}
       ${evidenceHtml(e)}
+      ${stallHtml(e)}
       ${(() => { const cf = coachInfo(e); return cf ? `<div class="lv-coach"><div class="lv-coach-target">${h(cf.target)}</div>${cf.lines.map(l => `<div>・${h(l)}</div>`).join('')}</div>` : ''; })()}
       <div class="lv-muted small">レスト：<button type="button" class="lv-link" data-act="restedit">${e.restSec}秒</button></div>
       ${e.reason ? `<details class="small lv-why"><summary>根拠</summary>${h(e.reason)}${e.newReason ? '<br>' + h(e.newReason) : ''}</details>` : ''}
@@ -715,6 +725,14 @@
       case 'delex': { const s = readActive(); if (s && s.exercises[ei].sets.some(x => x.done) && !confirm('完了済みのセットがある種目です。削除するとこの種目の記録も消えます。削除しますか？')) break; edit((t, live) => { const [gone] = t.exercises.splice(ei, 1); if (!live && gone) t.removed = [...new Set([...(t.removed || []), gone.name])]; }); break; }
       case 'rename': { const cur = (readActive() || ui.plan).exercises[ei]; const name = prompt('種目名を変更（別の種目に変える場合も入力）', cur.name); if (name && name.trim()) edit((t) => { const e = t.exercises[ei]; e.name = name.trim().slice(0, 40); e.equip = E.equipOf(e.name); }); break; }
       case 'lr': edit((t, live) => { const e = t.exercises[ei]; e.lr = !e.lr; if (e.lr) e.sets = e.sets.flatMap(x => x.side ? [x] : [{ ...x, side: '左' }, { ...x, id: Math.random().toString(36).slice(2), side: '右', done: false, doneAt: null }]); else e.sets = e.sets.filter(x => x.side !== '右' || x.done).map(x => ({ ...x, side: x.done ? x.side : '' })); }); break;
+      case 'swapex': {
+        const cur = (readActive() || ui.plan).exercises[ei]; if (!cur || cur.sets.some(x => x.done)) break;
+        const active = readActive(), store = (active || ui.plan).store, c = coach();
+        const nx = E.swapExercise(analysis(), store, cur.name, v, { fatigue: ui.fatigue });
+        edit((t, live) => { t.exercises[ei] = live ? E.sessionExercise(nx) : nx; if (!live) t.removed = [...new Set([...(t.removed || []), cur.name])]; });
+        writeCoach(cc => { cc.swaps = [...(cc.swaps || []), { date: today(), store, from: cur.name, to: v }].slice(-50); });
+        toast(`「${cur.name}」を「${v}」に入れ替えました`); break; }
+      case 'keepex': edit(t => { t.exercises[ei].stallDismissed = true; }); break;
       case 'restedit': { const cur = (readActive() || ui.plan).exercises[ei]; const sec = prompt('この種目のレスト（秒）', cur.restSec); if (sec && +sec > 0) edit((t) => { t.exercises[ei].restSec = Math.min(600, Math.round(+sec)); }); break; }
       case 'restpause': { const r = readRest(); if (!r) break; if (r.pausedLeft != null) { r.endAt = Date.now() + r.pausedLeft * 1000; r.pausedLeft = null; } else r.pausedLeft = restLeft(r); localStorage.setItem(restKey(), JSON.stringify(r)); renderRest(); break; }
       case 'restplus': { const r = readRest(); if (!r) break; if (r.pausedLeft != null) r.pausedLeft += 30; else r.endAt += 30000; localStorage.setItem(restKey(), JSON.stringify(r)); renderRest(); break; }
