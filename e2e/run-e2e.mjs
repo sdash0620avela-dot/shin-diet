@@ -110,6 +110,12 @@ const seeded = seedCloud();
   check('ホームに食事機能を表示しない', !(await page.locator('#home').innerText()).match(/食事|カロリー収支|栄養/));
   check('ホームに今日の部位・店舗・時間・疲労度・痛み・開始ボタン', await page.locator('#trainRoot [data-act="start"]').isVisible() && (await page.locator('#trainRoot [data-act="fatigue"]').count()) === 5 && await page.locator('#lvPainInput').isVisible());
   check('メニューは横並びでなく、セットごとの行（区分・重量・回数・完了）で表示', (await page.locator('#trainRoot .lv-ex').first().locator('tr[data-si]').count()) >= 2 && (await page.locator('#trainRoot .lv-preview').count()) === 0);
+  {
+    const coachTexts = await page.locator('#trainRoot .lv-coach').allInnerTexts();
+    const marks = await page.locator('#trainRoot .lv-mark').allInnerTexts();
+    check('各種目に「今日の目標」と前回からの変更（重量アップ・+回）を開かずに表示', coachTexts.length >= 3 && coachTexts.every(t => /目標：本セット\d+本・各\d+〜\d+回/.test(t)) && coachTexts.some(t => /重量アップ|\+\d+回/.test(t)) && marks.length >= 1, coachTexts.slice(0, 2).join(' / ').replace(/\s+/g, ' ').slice(0, 160));
+    await page.locator('#trainRoot .lv-ex').first().screenshot({ path: join(OUT, 'v24-coach-card.png') });
+  }
   check('開始前は完了チェックが無効、並べ替え・削除は編集モードのみ', await page.locator('#trainRoot .lv-check').first().isDisabled() && (await page.locator('#trainRoot [data-act="delex"]').count()) === 0);
   const seededDates = [...cloud.diet_records.values()].filter(r => r.user_id === USER.id).map(r => r.record);
   const localNow = await ls(page, K.records);
@@ -172,9 +178,9 @@ const seeded = seedCloud();
     const hasMain = plan.exercises.every(e => e.sets.some(s => s.type === 'main'));
     const fitsTime = plan.estMinutes <= plan.minutes + 5;
     let history = true;
-    if (store === 'shioda' && part === 'shoulders') history = plan.exercises.find(e => e.name === 'マシンショルダープレス').sets.map(s => s.weight).join() === '20,40,50,40';
+    if (store === 'shioda' && part === 'shoulders') history = plan.exercises.find(e => e.name === 'マシンショルダープレス').sets.map(s => s.weight).join() === '20,40,50,42.5'; // 40×12（上限到達）→42.5
     if (store === 'honten' && part === 'chest') history = plan.exercises.find(e => e.name === 'チェストプレス').sets.filter(s => s.type === 'main').map(s => s.weight).join() === '82,82,89,61';
-    if (store === 'shioda' && part === 'legs') { const lp = plan.exercises.find(e => e.name === 'レッグプレス'); history = /基準：11\/17/.test(lp.reason) && lp.sets.filter(s => s.type === 'main').map(s => s.weight).join() === '170,170,150' && lp.sets.filter(s => s.type === 'warmup').length === 2 && !plan.exercises.some(e => e.isNew && ['レッグプレス', 'レッグカール', 'レッグエクステンション', 'アブダクション'].includes(e.name)); }
+    if (store === 'shioda' && part === 'legs') { const lp = plan.exercises.find(e => e.name === 'レッグプレス'); history = /基準：11\/17/.test(lp.reason) && lp.sets.filter(s => s.type === 'main').map(s => s.weight).join() === '175,170,155' && lp.sets.filter(s => s.type === 'warmup').length === 2 && !plan.exercises.some(e => e.isNew && ['レッグプレス', 'レッグカール', 'レッグエクステンション', 'アブダクション'].includes(e.name)); }
     if (store === 'shioda' && part === 'back') history = names.includes('ケーブルプルオーバー') && plan.exercises.find(e => e.name === 'シーテッドロー').sets[0].type === 'warmup';
     check(`生成 ${store}/${part}：設備・除外・準備/本・時間・実績反映`, okEquip && hasMain && fitsTime && history, `${plan.summary}・${ms}ms`);
   }

@@ -344,6 +344,15 @@
 
     return `<div class="lv-last">${main}</div>${other}${prompt}`;
   }
+  // 今日の目標と前回からの変更（1回の描画で同じ種目を何度も計算しない）
+  function coachInfo(e) {
+    const active = readActive(), store = (active || ui.plan || {}).store || ui.store, key = `${analysis().totalSessions}|${store}|${e.id || e.name}|${JSON.stringify(e.sets.map(x => [x.type, x.plannedWeight ?? x.weight, x.plannedReps ?? x.reps]))}|${e.restSec}`;
+    coachInfo.cache = coachInfo.cache || new Map();
+    if (coachInfo.cache.has(key)) return coachInfo.cache.get(key);
+    let v = null; try { v = E.coachFor(analysis(), store, e); } catch (err) { v = null; }
+    if (coachInfo.cache.size > 200) coachInfo.cache.clear();
+    coachInfo.cache.set(key, v); return v;
+  }
   function exerciseCard(e, ei, live) {
     const all = live && e.sets.length && e.sets.every(x => x.done), collapsed = live && (e.collapsed ?? all) && !ui.editMode;
     let w = 0, m = 0;
@@ -351,11 +360,12 @@
     if (collapsed) return `<section class="lv-ex done" data-ei="${ei}">${head}<div class="lv-muted small">${e.sets.filter(x => x.done).map(x => `${wLabel(x.weight, e.equip)}×${x.reps}`).join('、')}</div></section>`;
     return `<section class="lv-ex ${all ? 'done' : ''}" data-ei="${ei}">${head}
       ${evidenceHtml(e)}
+      ${(() => { const cf = coachInfo(e); return cf ? `<div class="lv-coach"><div class="lv-coach-target">${h(cf.target)}</div>${cf.lines.map(l => `<div>・${h(l)}</div>`).join('')}</div>` : ''; })()}
       <div class="lv-muted small">レスト：<button type="button" class="lv-link" data-act="restedit">${e.restSec}秒</button></div>
       ${e.reason ? `<details class="small lv-why"><summary>根拠</summary>${h(e.reason)}${e.newReason ? '<br>' + h(e.newReason) : ''}</details>` : ''}
       <table class="lv-sets"><thead><tr><th>区分</th><th>重量kg</th><th>回数</th><th>完了</th></tr></thead><tbody>
-      ${e.sets.map((x, si) => { const label = x.type === 'warmup' ? `準備${++w}` : `本${++m}`; return `<tr class="${x.done ? 'done' : ''}" data-si="${si}">
-        <td><button type="button" class="lv-type ${x.type}" data-act="settype" ${ui.editMode ? '' : 'tabindex="-1"'}>${label}${x.side || ''}</button></td>
+      ${e.sets.map((x, si) => { const label = x.type === 'warmup' ? `準備${++w}` : `本${++m}`, mark = x.type === 'warmup' ? '' : ((coachInfo(e) || {}).marks || [])[m - 1] || ''; return `<tr class="${x.done ? 'done' : ''}" data-si="${si}">
+        <td><button type="button" class="lv-type ${x.type}" data-act="settype" ${ui.editMode ? '' : 'tabindex="-1"'}>${label}${x.side || ''}${mark ? `<small class="lv-mark">${h(mark)}</small>` : ''}</button></td>
         <td><input type="number" inputmode="decimal" step="0.5" min="0" data-f="weight" value="${x.weight ?? ''}" placeholder="${e.equip === 'bodyweight' ? '自重' : '—'}" aria-label="${label}の重量"></td>
         <td><input type="number" inputmode="numeric" step="1" min="0" data-f="reps" value="${x.reps ?? ''}" aria-label="${label}の回数"></td>
         <td><button type="button" class="lv-check" data-act="done" aria-pressed="${!!x.done}" ${live ? '' : 'disabled aria-disabled="true" title="開始後にチェックできます"'} aria-label="${label}を完了">${x.done ? '✓' : ''}</button></td></tr>

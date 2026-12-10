@@ -35,11 +35,9 @@ test('different machines with similar names are never merged; dumbbells are shar
 test('plan for 塩田店・肩 starts from the 11/26 session with per-set targets and keeps warm-ups', () => {
   const p = E.planSession({ store: 'shioda', part: 'shoulders', records: confirmed, today: TODAY, minutes: 60 });
   const sp = p.exercises.find(e => e.name === 'マシンショルダープレス');
-  assert.deepEqual(sp.sets.map(s => [s.type, s.weight, s.reps]), [['warmup', 20, 12], ['main', 40, 10], ['main', 50, 10], ['main', 40, 12]]);
-  assert.match(sp.reason, /2セット目だけ\+1回/);
-  // 機械的な全セット+1回ではない：変更されたのは1セットだけ
-  const changed = sp.sets.filter((s, i) => s.type === 'main' && s.reps !== [null, 10, 9, 12][i]).length;
-  assert.equal(changed, 1);
+  assert.deepEqual(sp.sets.map(s => [s.type, s.weight, s.reps]), [['warmup', 20, 12], ['main', 40, 10], ['main', 50, 10], ['main', 42.5, 9]]);
+  // 本人の指示：上限（12回）に届いた3セット目は重量アップ、最重量で上限未満の2セット目は+1回、1セット目（軽い・上限未満）は維持
+  assert.match(sp.reason, /2セット目 \+1回/); assert.match(sp.reason, /3セット目 40×12→42\.5×9/);
   assert.match(sp.last, /準20×12、40×10、50×9、40×12/);
   assert.equal(p.exercises[0].restSec, 135); // 塩田店の主力は135秒
 });
@@ -137,7 +135,7 @@ test('AI output validation: excluded/missing removed, absurd weights corrected, 
   ] }, local, a, {}, {}, []);
   assert.deepEqual(v.exercises.map(e => e.name), ['シーテッドロー']);
   const main = v.exercises[0].sets.filter(x => x.type === 'main');
-  assert.deepEqual(main.map(x => x.weight), [67.5, 67.5, 60]); // 最新実績（11/25 67.5×12・67.5×11・60×13）基準に戻す
+  assert.deepEqual(main.map(x => x.weight), [67.5, 67.5, 67.5]); // 最新実績（11/25 67.5×12・67.5×11・60×13）基準。60×13は上限13回到達で重量アップ
   assert.ok(v.fixes.some(f => /説明できない/.test(f)));
   assert.equal(E.validatePlan({ exercises: [] }, local, a), null);
 });
@@ -225,9 +223,9 @@ test('v23.1 investigation: newest 11/17 record wins over 9/1 even when stored wi
 test('v23.1 confirmed 11/17: per-set progression and designed warm-ups (warm-ups never counted as main)', () => {
   const p = E.planSession({ store: 'shioda', part: 'legs', records: [toRecord(CONFIRMED_SESSIONS[0])], today: TODAY, minutes: 75 });
   const get = n => p.exercises.find(e => e.name === n);
-  assert.deepEqual(get('レッグプレス').sets.filter(x => x.type === 'main').map(x => [x.weight, x.reps]), [[170, 15], [170, 13], [150, 15]]);
-  assert.deepEqual(get('レッグカール').sets.filter(x => x.type === 'main').map(x => [x.weight, x.reps]), [[80, 15], [80, 13], [70, 15]]);
-  assert.deepEqual(get('レッグプレス').sets.filter(x => x.type === 'warmup').map(x => [x.weight, x.reps]), [[100, 8], [145, 4]]);
+  assert.deepEqual(get('レッグプレス').sets.filter(x => x.type === 'main').map(x => [x.weight, x.reps]), [[175, 13], [170, 13], [155, 13]]); // 15回（上限）に届いたセットは重量アップ
+  assert.deepEqual(get('レッグカール').sets.filter(x => x.type === 'main').map(x => [x.weight, x.reps]), [[85, 12], [80, 13], [75, 12]]);
+  assert.deepEqual(get('レッグプレス').sets.filter(x => x.type === 'warmup').map(x => [x.weight, x.reps]), [[105, 8], [150, 4]]); // 本セット最重量175kgの60%・85%
   for (const n of ['レッグプレス', 'レッグカール', 'レッグエクステンション', 'アブダクション']) assert.equal(get(n).isNew, false, n);
   const base = ['レッグプレス', 'レッグカール', 'レッグエクステンション', 'アブダクション'];
   assert.deepEqual(p.exercises.map(e => e.name).filter(n => base.includes(n)), base); // 11/17の種目構成を土台にする
@@ -247,7 +245,7 @@ test('v23.1 AI weight not explained by the latest record (e.g. 190kg) is replace
     { name: 'レッグプレス', sets: [{ type: 'main', weight: 190, reps: 10 }], restSec: 135, reason: '9/1の実績', isNew: true, newReason: '' },
     { name: 'レッグカール', sets: [{ type: 'main', weight: 60, reps: 15 }], restSec: 105, reason: '', isNew: true, newReason: '' }] }, local, a, {}, {}, []);
   const lp = v.exercises.find(e => e.name === 'レッグプレス'), lc = v.exercises.find(e => e.name === 'レッグカール');
-  assert.ok(lp.sets.filter(x => x.type === 'main').every(x => x.weight <= 170));
+  assert.ok(lp.sets.filter(x => x.type === 'main').every(x => x.weight <= 175)); // 最新170kgから1段階まで（190kgは不採用）
   assert.ok(lc.sets.filter(x => x.type === 'main').every(x => x.weight >= 70));
   assert.equal(lp.isNew, false); assert.equal(lc.isNew, false);
   assert.equal(v.fixes.length, 2);
@@ -403,4 +401,17 @@ test('user report 12/6: same exercise under different wording is not added twice
   const both = { ...local, edited: false, minutes: 0, exercises: [...local.exercises, { ...local.exercises.find(e => e.name === 'ISOデクライン片側'), name: 'ISOデクラインプレス', id: 'x' }] };
   const fitted = E.fitPlanToTime(both, 75, a, {}).exercises.map(e => e.name);
   assert.equal(fitted.filter(n => /ISOデクライン/.test(n)).length, 1, String(fitted));
+});
+
+test('user rule 12/10: reps above range on the same weight → weight goes up; light high-rep set allowed only as the last (pump) set', () => {
+  const run = (n, a) => E.progressMain(a.map(([weight, reps]) => ({ weight, reps })), n, null, {}).sets.map(x => [x.weight, x.reps]);
+  assert.deepEqual(run('DBサイドレイズ', [[8, 21], [12, 16], [16, 12], [12, 17]])[0], [10, 12]); // 本セット前の8kg×21は重量アップ
+  assert.deepEqual(run('チェストプレス', [[82, 13], [82, 11], [89, 10], [61, 20]])[3], [61, 20]); // 最後の軽い高回数＝パンプは維持
+  assert.deepEqual(run('レッグプレス', [[170, 15], [170, 12], [150, 15]]), [[175, 13], [170, 13], [155, 13]]);
+  assert.deepEqual(E.progressMain([{ weight: 40, reps: 12 }], 'マシンショルダープレス', null, { hold: true, holdReason: '痛み' }).sets.map(x => [x.weight, x.reps]), [[40, 12]]); // 痛み・疲労時は上げない
+  const a = E.analyze(confirmed, TODAY);
+  const p = E.planSession({ store: 'shioda', part: 'shoulders', analysis: a, today: TODAY, minutes: 60 });
+  const c = E.coachFor(a, 'shioda', p.exercises.find(e => e.name === 'DBサイドレイズ'));
+  assert.match(c.target, /目標：本セット\d本・各12〜20回/);
+  assert.ok(c.lines.some(l => /8×21→10×12：重量アップ（前回21回で上限20回を超えた）/.test(l)), c.lines.join(' / '));
 });

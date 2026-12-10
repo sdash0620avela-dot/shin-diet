@@ -440,32 +440,75 @@
   }
   function restFor(store, name) { const r = REST[store] || REST.honten; return kindOf(name) === 'compound' ? r.compound : r.isolation; }
   function stepFor(name, stat, w) {
-    if (stat && stat.increment) return Math.min(stat.increment, Math.max(1, w * 0.1));
     const eq = equipOf(name);
-    return eq === 'dumbbell' ? 2 : eq === 'plate' ? 5 : eq === 'barbell' || eq === 'smith' || eq === 'ez' ? 2.5 : w >= 60 ? 5 : 2.5;
+    const std = eq === 'dumbbell' ? 2 : eq === 'plate' ? 5 : eq === 'barbell' || eq === 'smith' || eq === 'ez' ? 2.5 : w >= 60 ? 5 : 2.5;
+    // 履歴の重さの刻み（例：マシンの7kg刻み）は、標準の刻みに近い時だけ使う（150と170の差20kgのような値は刻みではない）
+    if (stat && stat.increment && stat.increment <= std * 1.5) return stat.increment;
+    return std;
   }
 
   /* ---------- 本セットの漸進（ダブルプログレッションを候補に、一部セットだけ更新） spec 6-3 ---------- */
+  /* 本セットの漸進（本人の指示：上限を超える回数が出たら重量を上げる。軽い高回数は最後の追い込みだけ認める）
+   * - 回数の上限に届いたセット → 次回は重量アップ（大きく超えたら2段階）。目標回数は推定1RMから逆算
+   * - 最重量のセットで上限未満 → +1回
+   * - 最後のセットが軽く高回数 → パンプ狙いの追い込みとして維持
+   * - 本セットの前に来る軽い高回数セット → 重量アップ（準備として軽すぎる・本番として軽すぎる） */
   function progressMain(last, name, stat, opts) {
     const entry = exactEntry(name) || guessEntry(name);
-    const hi = Math.max(entry ? entry.reps[1] : 12, 1);
+    const lo = Math.max(entry ? entry.reps[0] : 8, 1), hi = Math.max(entry ? entry.reps[1] : 12, lo);
     const sets = last.map(s => ({ type: 'main', weight: s.weight, reps: s.reps }));
-    if (!sets.length) return { sets, note: '' };
-    if (opts.hold) return { sets, note: opts.holdReason || '維持' };
+    if (!sets.length) return { sets, note: '', changes: [] };
+    if (opts.hold) return { sets, note: opts.holdReason || '維持', changes: [] };
     const weighted = sets.filter(s => s.weight > 0);
-    const topW = weighted.length ? Math.max(...weighted.map(s => s.weight)) : null;
-    const group = sets.map((s, i) => ({ s, i })).filter(x => x.s.weight === topW);
-    if (topW !== null && group.length >= 2 && group.every(x => x.s.reps >= hi) && !opts.noLoadIncrease) {
-      const step = stepFor(name, stat, topW), first = group[0];
-      first.s.weight = r1(topW + step); first.s.reps = Math.max(entry ? entry.reps[0] : 8, first.s.reps - 3);
-      return { sets, note: `${topW}kgで${hi}回以上を${group.length}セット達成→1セット目だけ${first.s.weight}kgへ` };
+    if (!weighted.length) { // 自重：回数で伸ばす
+      sets.forEach(s => { if (s.reps) s.reps += 1; });
+      return { sets, note: '自重のため各セット+1回', changes: [] };
     }
-    // 回数を伸ばすのは1セットだけ：最重量のセットのうち、回数が最も少ないセット（同数なら後のセット）
-    const pool = group.length ? group : sets.map((s, i) => ({ s, i }));
-    const target = pool.reduce((b, x) => !b || x.s.reps <= b.s.reps ? x : b, null);
-    if (target.s.reps >= hi + 6) return { sets, note: '回数は十分。重量の変更は本人の感覚と痛みを確認して判断' };
-    target.s.reps += 1;
-    return { sets, note: `${target.i + 1}セット目だけ+1回（${target.s.weight ?? '自重'}×${target.s.reps}）` };
+    const topW = Math.max(...weighted.map(s => s.weight)), lastI = sets.length - 1;
+    const notes = [];
+    sets.forEach((s, i) => {
+      if (!(s.weight > 0) || !s.reps) return;
+      if (i === lastI && i > 0 && s.weight < topW && s.reps > hi) { notes.push(`${i + 1}セット目は最後の軽めの追い込み（パンプ）として維持`); return; }
+      if (s.reps >= hi && !opts.noLoadIncrease) {
+        const step = stepFor(name, stat, s.weight), jumps = s.reps - hi >= 6 ? 2 : 1;
+        const from = `${s.weight}×${s.reps}`, prevReps = s.reps, e1 = s.weight * (1 + s.reps / 30);
+        let nw = r1(s.weight + step * jumps);
+        if (s.weight < topW && nw > topW) nw = topW; // 前半の軽いセットは最重量を超えない
+        if (nw <= s.weight) nw = r1(s.weight + step);
+        s.reps = Math.max(lo, Math.min(hi, Math.floor(30 * (e1 / nw - 1))));
+        s.weight = nw;
+        notes.push(`${i + 1}セット目 ${from}→${s.weight}×${s.reps}（前回${prevReps}回で目安${lo}〜${hi}回の上限${prevReps > hi ? 'を超えた' : 'に到達'}→重量アップ）`);
+        return;
+      }
+      if (s.weight === topW && s.reps < hi) { s.reps += 1; notes.push(`${i + 1}セット目 +1回`); }
+    });
+    return { sets, note: notes.join('／') || '維持', changes: notes };
+  }
+
+  // 画面用：今日の目標と、前回から何をどう変えたか（どのメニューの出どころでも同じ基準で説明する）
+  function coachFor(analysis, store, e) {
+    const entry = exactEntry(e.name) || guessEntry(e.name);
+    const lo = entry ? entry.reps[0] : 8, hi = entry ? entry.reps[1] : 12;
+    const plan = (e.sets || []).filter(x => x.type !== 'warmup').map(x => ({ weight: num(x.plannedWeight ?? x.weight), reps: firstInt(x.plannedReps ?? x.reps) }));
+    const ref = latestFor(analysis, store, e.name), prev = ref.exposure ? ref.exposure.main.map(x => ({ weight: num(x.weight), reps: firstInt(x.reps) })) : [];
+    const f = x => `${x.weight ?? '自重'}×${x.reps}`;
+    const target = `目標：本セット${plan.length}本・各${lo}〜${hi}回（上限に届いたら次回は重量アップ）`;
+    const lines = [], marks = plan.map(() => '');
+    if (!prev.length) return { target, lines: [], marks, hasPrev: false };
+    const topPrev = Math.max(0, ...prev.map(x => x.weight || 0)), last = plan.length - 1;
+    plan.forEach((q, i) => {
+      const p = prev[i];
+      if (!p) { lines.push(`${i + 1}セット目を追加（${f(q)}）`); marks[i] = '追加'; return; }
+      const pw = p.weight || 0, qw = q.weight || 0;
+      if (qw > pw) { lines.push(`${i + 1}セット目 ${f(p)}→${f(q)}：重量アップ${p.reps >= hi ? `（前回${p.reps}回で上限${hi}回${p.reps > hi ? 'を超えた' : 'に到達'}）` : ''}`); marks[i] = '↑重量'; }
+      else if (qw < pw) { lines.push(`${i + 1}セット目 ${f(p)}→${f(q)}：軽くしています`); marks[i] = '↓'; }
+      else if ((q.reps || 0) > (p.reps || 0)) { lines.push(`${i + 1}セット目 ${f(p)}→${f(q)}：+${q.reps - p.reps}回`); marks[i] = `+${q.reps - p.reps}回`; }
+      else if ((q.reps || 0) < (p.reps || 0)) { lines.push(`${i + 1}セット目 ${f(p)}→${f(q)}：回数を抑えています`); marks[i] = '↓'; }
+      else if (i === last && i > 0 && qw < topPrev && q.reps > hi) { lines.push(`${i + 1}セット目 ${f(q)}：最後の軽めの追い込み（パンプ）`); marks[i] = 'パンプ'; }
+    });
+    if (prev.length > plan.length) lines.push(`前回より${prev.length - plan.length}セット少ない（予定時間・AIの調整）`);
+    if (!lines.length) lines.push('前回と同じ重量・回数（全セットで上限に届いたら次回は重量アップ）');
+    return { target, lines, marks, hasPrev: true };
   }
 
   function formatSets(sets) { return (sets || []).map(s => `${s.type === 'warmup' ? '準' : ''}${s.weight ?? '未定'}×${s.reps}`).join('、'); }
@@ -759,7 +802,7 @@
         const localMain = local.sets.filter(x => x.type === 'main'), aiMain = sets.filter(x => x.type === 'main');
         const unexplained = aiMain.some(x => x.weight !== null && (x.weight > latestTop + step + 0.01 || x.weight < Math.min(...localMain.map(y => +y.weight || Infinity)) * 0.9 - 0.01));
         // 回数の引き下げ：重い重量に挑戦する日でもないのに、基準案より2回以上少ない回数は根拠なしとして採用しない
-        const heavier = aiMain.some(x => (x.weight || 0) > latestTop + 0.01);
+        const localTop = Math.max(latestTop, ...localMain.map(y => +y.weight || 0)), heavier = aiMain.some(x => (x.weight || 0) > localTop + 0.01); // アプリの基準案より重い日だけを「重い日」とみなす
         const cutReps = !heavier && aiMain.some(x => { const b = localMain.filter(y => y.weight === x.weight).reduce((m, y) => Math.max(m, y.reps || 0), 0); return b && x.reps < b - 1; });
         if (unexplained && !opts?.allowChange) { fixes.push(`${name}：AIの重量は最新実績（${stat.last.date.slice(5).replace('-', '/')} ${formatSets(stat.last.main)}）から説明できないため、最新実績を基準にした重量にしました`); sets = local.sets.map(x => ({ ...x })); }
         else if (cutReps && !opts?.allowChange) { fixes.push(`${name}：AIが理由なく回数を下げていたため、最新実績（${stat.last.date.slice(5).replace('-', '/')} ${formatSets(stat.last.main)}）を基準にした回数にしました`); sets = local.sets.map(x => ({ ...x })); }
@@ -1010,6 +1053,6 @@
 
   const api = { ENGINE_VERSION, fitPlanToTime, normName, hasHistory, latestFor, designWarmups, STORES, PARTS, PART_LABELS, ROTATION, EQUIP, CATALOG, DEFAULT_PROFILE, DEFAULT_RATINGS, STORE_EQUIPMENT, REST, normalizeStore, storeLabel, catalogEntry, exactEntry, guessEntry, canonicalName, equipOf, kindOf, inferPart, weightKey,
     parsePain, parseFreeText, parseImport, planFromImport, extractSessions, analyze, recommendPart, prefsNormalized, profileNormalized, ratingsNormalized, storeEquipment, planSession, progressMain, orderForFlow, estimateSeconds,
-    validatePlan, aiContext, localChat, applyPreferenceChanges, applyRatings, newSession, sessionExercise, summarizeSession, compareSession, localReview, planIntent, planStats, evidenceFor, caloriesFor, sessionRecordFields, planText, formatSets, e1rm };
+    validatePlan, aiContext, localChat, applyPreferenceChanges, applyRatings, newSession, sessionExercise, summarizeSession, compareSession, localReview, planIntent, planStats, evidenceFor, coachFor, caloriesFor, sessionRecordFields, planText, formatSets, e1rm };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.WorkoutEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);
