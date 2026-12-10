@@ -551,8 +551,9 @@
     return CATALOG.filter(x => x.part === ((entry && entry.part) || part) && variantKey(x.name) !== variantKey(n) && !inPlan.has(variantKey(x.name)) && x.moves.some(m => moves.includes(m)))
       .filter(x => !exerciseExcluded(x.name, ctx) && painHit(x.name, c.pain || {}) < 6 && (ratingFor(x.name, ratings, 'effect') || {}).value !== 'low' && !/low|exclude/.test((ratingFor(x.name, ratings, 'priority') || {}).value || ''))
       .map(x => { const ref = latestFor(analysis, store, x.name), good = (ratingFor(x.name, ratings, 'effect') || {}).value === 'good';
-        return { name: x.name, score: (ref.exposure ? 2 : 0) + (good ? 2 : 0) + (x.equip !== (entry && entry.equip) ? 1 : 0),
-          basis: `${ref.exposure ? `前回 ${ref.exposure.date.slice(5).replace('-', '/')} ${formatSets(ref.exposure.main)}` : 'この店舗の記録なし（準備セットで重さを決める）'}${good ? '・よく効くと評価済み' : ''}` }; })
+        const evd = exEvidence(x.name);
+        return { name: x.name, score: (ref.exposure ? 2 : 0) + (good ? 2 : 0) + (x.equip !== (entry && entry.equip) ? 1 : 0) + (evd ? GRADE_SCORE[evd.grade] || 0 : 0),
+          basis: `${ref.exposure ? `前回 ${ref.exposure.date.slice(5).replace('-', '/')} ${formatSets(ref.exposure.main)}` : 'この店舗の記録なし（準備セットで重さを決める）'}${good ? '・よく効くと評価済み' : ''}${evd && evd.grade === 'A' ? '・研究で効果が大きかった種目（根拠A）' : ''}` }; })
       .sort((a, b) => b.score - a.score).slice(0, 2);
   }
   function swapExercise(analysis, store, oldName, newName, ctxIn) {
@@ -593,6 +594,26 @@
     return Object.values(analysis.byKey).map(st => ({ key: st.key, name: st.name, store: st.key.startsWith('*|') ? '' : st.store, part: st.part, ...(bestsOf(st) || {}) })).filter(x => x.heavy || x.reps)
       .sort((a, b) => (a.part || '').localeCompare(b.part || '') || (b.e1 ? b.e1.value : 0) - (a.e1 ? a.e1.value : 0));
   }
+  /* ---------- 種目の根拠（研究）：A＝種目を直接比べた研究で筋肥大が大きかった／B＝やり方（伸びた位置の可動域）や部位別の研究／C＝比較で劣った側
+   * 研究がない種目には付けない（推測でランクを作らない）。詳細は science/evidence.json */
+  const EX_EVIDENCE = {
+    'オーバーヘッドエクステンション': { grade: 'A', ev: 'overhead-triceps', text: '腕を頭上で行う肘伸ばしは、腕を体の横で行うより上腕三頭筋の増加が約1.4倍（長頭は約1.5倍）' },
+    'ケーブルプレスダウン': { grade: 'C', ev: 'overhead-triceps', text: '腕を体の横で行う肘伸ばしは、頭上で行う（オーバーヘッド）より増加が小さかった。オーバーヘッド系も入れると効果的' },
+    'スクワット': { grade: 'A', ev: 'full-squat', text: '深くしゃがむ方がハーフよりお尻・内ももの増加が大きい（太もも前は同程度）。痛みがなければ深く' },
+    'レッグカール': { grade: 'note', ev: 'seated-leg-curl', text: '座って行う（シーテッド）方が、うつ伏せより太もも裏の増加が大きかった（約14%対9%）。機械が選べるならシーテッド' },
+    'レッグエクステンション': { grade: 'B', ev: 'lengthened-knee-ext', text: '膝を深く曲げた位置（太もも前が伸びた位置）まで下ろす可動域を省かない' },
+    'カーフプレス': { grade: 'B', ev: 'lengthened-calf', text: 'かかとを下ろしきる位置（ふくらはぎが伸びた位置）を省かない' },
+    'プリーチャーカール': { grade: 'B', ev: 'preacher-regional', text: '腕が伸びた位置で負荷が大きく、腕の先側（遠位）の二頭が大きくなった' },
+    'EZバーカール': { grade: 'B', ev: 'initial-rom-curl', text: '肘を伸ばしきる側の可動域を省かない（伸びた位置で効かせる）' },
+    'ダンベルカール': { grade: 'B', ev: 'initial-rom-curl', text: '肘を伸ばしきる側の可動域を省かない（伸びた位置で効かせる）' },
+    'ケーブルカール': { grade: 'B', ev: 'initial-rom-curl', text: '肘を伸ばしきる側の可動域を省かない（伸びた位置で効かせる）' },
+    'インクラインDBプレス': { grade: 'B', ev: 'incline-press', text: 'インクラインは、フラットより胸の上側の厚みの増加が大きかった（筋力は同程度）' },
+    'スミスインクライン': { grade: 'B', ev: 'incline-press', text: 'インクラインは、フラットより胸の上側の厚みの増加が大きかった（筋力は同程度）' }
+  };
+  const GRADE_SCORE = { A: 3, B: 1, note: 0, C: -1 };
+  function exEvidence(name) { const e = EX_EVIDENCE[variantKey(name)] || EX_EVIDENCE[canonicalName(name)]; return e ? { ...e } : null; }
+  function evidenceList() { return Object.entries(EX_EVIDENCE).map(([name, e]) => ({ name, part: (exactEntry(name) || {}).part || '', ...e })); }
+
   /* ---------- 振り返り：直近の自己ベスト、種目ごとの推定1RMの推移、部位別の週間セット数 ---------- */
   const dayMs = d => Date.parse(d + 'T00:00:00Z');
   function recentPRs(analysis, todayStr, days = 30) {
@@ -814,7 +835,7 @@
         .filter(n => !inPlan.has(n) && !removed.has(n) && !exerciseExcluded(n, ctx) && painHit(n, c.pain || {}) < 6 && !(ratingFor(n, ratings, 'priority') || {}).value?.match(/low|exclude/) && (ratingFor(n, ratings, 'effect') || {}).value !== 'low');
       while (cands.length) {
         const used = new Set(exercises.map(e => movement(e.name)));
-        cands.sort((a,b) => (userKnows(analysis, part, b, ratings) - userKnows(analysis, part, a, ratings)) || partFrequency(analysis, part, b) - partFrequency(analysis, part, a) || Number(pastSet.has(b)) - Number(pastSet.has(a)) || Number(used.has(movement(a))) - Number(used.has(movement(b))));
+        cands.sort((a,b) => (userKnows(analysis, part, b, ratings) - userKnows(analysis, part, a, ratings)) || partFrequency(analysis, part, b) - partFrequency(analysis, part, a) || ((GRADE_SCORE[(exEvidence(b) || {}).grade] || 0) - (GRADE_SCORE[(exEvidence(a) || {}).grade] || 0)) || Number(pastSet.has(b)) - Number(pastSet.has(a)) || Number(used.has(movement(a))) - Number(used.has(movement(b))));
         const n = cands.shift();
         if (conflicts(n, exercises) || [...removed].some(r => variantKey(r) === variantKey(n))) continue;
         if (budget - secs <= 8 * 60) break;
@@ -996,7 +1017,7 @@
     const stats = relevant.sort((a, b) => a.daysSince - b.daysSince).slice(0, 30).map(s => ({
       exercise: s.name, weightMode: EQUIP[s.equip] ? EQUIP[s.equip].label : s.equip, store: s.key.startsWith('*|') ? '共通' : storeLabel(s.store), sessions: s.count, daysSince: s.daysSince,
       best: s.best ? `${s.best.weight}×${s.best.reps}（${s.best.date}）` : null, first: s.first && s.first.top ? `${s.first.date} ${s.first.top.weight}×${s.first.top.reps}` : null,
-      growthPctPerWeek: s.growthPctPerWeek, stalled: (() => { try { return stallFor(analysis, store, s.name).stalled; } catch (e) { return false; } })(), latest: { date: s.last.date, store: s.last.store ? storeLabel(s.last.store) : '店舗未記録', sets: formatSets(s.last.sets) },
+      growthPctPerWeek: s.growthPctPerWeek, evidence: (exEvidence(s.name) || {}).text || null, stalled: (() => { try { return stallFor(analysis, store, s.name).stalled; } catch (e) { return false; } })(), latest: { date: s.last.date, store: s.last.store ? storeLabel(s.last.store) : '店舗未記録', sets: formatSets(s.last.sets) },
       older: s.recent.slice(0, -1).map(x => ({ date: x.date, sets: formatSets(x.sets) }))
     }));
     const partHistory = analysis.sessions.filter(s => s.part === part).slice(-5).map(s => ({ date: s.date, store: storeLabel(s.store), minutes: s.minutes, fatigue: s.fatigue, exercises: s.exercises.map(e => `${e.name}：${formatSets(e.sets)}`) }));
@@ -1220,6 +1241,6 @@
 
   const api = { ENGINE_VERSION, fitPlanToTime, normName, hasHistory, latestFor, designWarmups, STORES, PARTS, PART_LABELS, ROTATION, EQUIP, CATALOG, DEFAULT_PROFILE, DEFAULT_RATINGS, STORE_EQUIPMENT, REST, normalizeStore, storeLabel, catalogEntry, exactEntry, guessEntry, canonicalName, equipOf, kindOf, inferPart, weightKey,
     parsePain, parseFreeText, parseImport, planFromImport, extractSessions, analyze, recommendPart, prefsNormalized, profileNormalized, ratingsNormalized, storeEquipment, planSession, progressMain, orderForFlow, estimateSeconds,
-    validatePlan, aiContext, localChat, applyPreferenceChanges, applyRatings, newSession, sessionExercise, summarizeSession, compareSession, localReview, planIntent, planStats, evidenceFor, coachFor, stallFor, swapOptions, swapExercise, bestsFor, prCheck, allBests, formVideoUrl, recentPRs, e1Trends, weeklyPartSets, setConfig, snapPlate, PLATE_EQUIP, caloriesFor, sessionRecordFields, planText, formatSets, e1rm };
+    validatePlan, aiContext, localChat, applyPreferenceChanges, applyRatings, newSession, sessionExercise, summarizeSession, compareSession, localReview, planIntent, planStats, evidenceFor, coachFor, stallFor, swapOptions, swapExercise, bestsFor, prCheck, allBests, formVideoUrl, recentPRs, e1Trends, weeklyPartSets, exEvidence, evidenceList, setConfig, snapPlate, PLATE_EQUIP, caloriesFor, sessionRecordFields, planText, formatSets, e1rm };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.WorkoutEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

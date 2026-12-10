@@ -561,3 +561,17 @@ test('review: recent PRs (30 days), e1RM trends with delta vs ~3 months, weekly 
   assert.equal(wk.length, 8); assert.equal(wk[wk.length - 1].counts.legs, 1);
   assert.equal(wk.reduce((s, w) => s + w.total, 0), 12 + 17 + 17 + 20 + 1); // 確定実績の本セット合計＋12/4
 });
+
+test('exercise evidence grades: only exercises with verified studies; every reference exists in evidence.json; swap options prefer grade A', () => {
+  const ids = new Set(evidence.items.filter(x => x.verified && x.doi && x.url).map(x => x.id));
+  for (const r of E.evidenceList()) { assert.ok(ids.has(r.ev), `${r.name}→${r.ev}`); assert.ok(['A', 'B', 'C', 'note'].includes(r.grade)); }
+  assert.equal(E.exEvidence('オーバーヘッドエクステンション').grade, 'A');
+  assert.equal(E.exEvidence('ケーブルプレスダウン').grade, 'C');
+  assert.equal(E.exEvidence('ラットプルダウン・ワイド'), null); // 研究のない種目には付けない
+  const S = (w, r) => ({ type: 'main', weight: w, reps: r, done: true });
+  const recs = ['2026-11-05', '2026-11-12', '2026-11-19', '2026-11-26'].map(d => ({ date: d, workoutSessions: [{ id: d, status: 'finished', store: 'honten', part: 'arms', startedAt: d + 'T08:00:00Z', finishedAt: d + 'T09:00:00Z', exercises: [{ name: 'ケーブルプレスダウン', sets: [S(30, 12)] }] }] }));
+  const a = E.analyze(recs, '2026-12-10');
+  const opts = E.swapOptions(a, 'honten', 'arms', 'ケーブルプレスダウン', ['ケーブルプレスダウン'], {});
+  assert.equal(opts[0].name, 'オーバーヘッドエクステンション', JSON.stringify(opts));
+  assert.match(opts[0].basis, /根拠A/);
+});

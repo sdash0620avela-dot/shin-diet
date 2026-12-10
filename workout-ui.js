@@ -348,6 +348,16 @@
 
     return `<div class="lv-last">${main}</div>${other}${prompt}`;
   }
+  // 研究の出典（science/evidence.json。オフラインでも端末のキャッシュから読む）
+  const evidenceDb = { items: {}, loaded: false };
+  function loadEvidence() { if (evidenceDb.loaded) return; evidenceDb.loaded = true; fetch('./science/evidence.json').then(r => r.json()).then(d => { (d.items || []).forEach(it => { evidenceDb.items[it.id] = it; }); if (!readActive()) renderAll(); }).catch(() => { evidenceDb.loaded = false; }); }
+  function evRef(id) { const it = evidenceDb.items[id]; if (!it) return ''; const who = String(it.authors || '').split(/[, ]/)[0], year = String(it.published || '').slice(0, 4); return `<a class="lv-link" href="${h(it.url)}" target="_blank" rel="noopener">研究：${h(who)} ${h(year)}</a>`; }
+  const GRADE_LABEL = { A: '根拠A', B: '根拠B', C: '比較で劣る', note: '研究メモ' };
+  function exEvidenceHtml(e) {
+    const ev = E.exEvidence(e.name); if (!ev) return '';
+    loadEvidence();
+    return `<div class="lv-evd small g-${ev.grade}"><b>📚 ${GRADE_LABEL[ev.grade]}</b>：${h(ev.text)} ${evRef(ev.ev)}</div>`;
+  }
   // 自己ベスト・推定1RM・フォーム動画（種目名で動画を検索）
   function bestHtml(e) {
     const active = readActive(), store = (active || ui.plan || {}).store || ui.store;
@@ -381,6 +391,7 @@
     return `<section class="lv-ex ${all ? 'done' : ''}" data-ei="${ei}">${head}
       ${evidenceHtml(e)}
       ${bestHtml(e)}
+      ${exEvidenceHtml(e)}
       ${stallHtml(e)}
       ${(() => { const cf = coachInfo(e); return cf ? `<div class="lv-coach"><div class="lv-coach-target">${h(cf.target)}</div>${cf.lines.map(l => `<div>・${h(l)}</div>`).join('')}</div>` : ''; })()}
       <div class="lv-muted small">レスト：<button type="button" class="lv-link" data-act="restedit">${e.restSec}秒</button></div>
@@ -489,7 +500,35 @@
     const chart = `<svg class="lv-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="部位別の週間セット数（8週）"><line x1="${padL}" y1="${H - padB}" x2="${W}" y2="${H - padB}" stroke="var(--line)"/><text x="0" y="12" class="lv-axis">${maxT}</text>${bars}</svg>`;
     return `<div class="lv-card"><h3>直近30日の自己ベスト更新</h3>${prHtml}</div>
       <div class="lv-card"><h3>種目ごとの推定1RMの推移</h3>${trHtml}<p class="lv-muted small">推定1RM＝重量×(1+回数÷30)（推定値）。各回の本セットで最も高い値。比較は約3か月前（それより前の記録がない時は最初の記録）から。</p></div>
+      <div class="lv-card"><h3>部位別の刺激（直近4週の週平均セット数）</h3>${muscleMap(a)}<p class="lv-muted small">濃いほどセット数が多い。部位ごとに週10セット以上が筋肥大の目安（✓）。灰色は記録の対象外の部位（体幹・前腕など）。部位は種目の主な部位で数えています。</p></div>
       <div class="lv-card"><h3>部位別の週間セット数（本セット・8週）</h3>${chart}<div class="lv-legend">${legend}</div><p class="lv-muted small">部位ごとに週10セット以上で筋肥大の効果が大きい傾向（研究の目安）。✓は直近4週の平均が10セット以上。セット数は種目の主な部位で数えています（例：リアデルトフライは肩）。</p></div>`;
+  }
+  // 筋肉マップ：直近4週の週平均セット数（本セット）で部位を塗り分け（青の濃さ＝量。10セット以上が最も濃い）
+  function muscleMap(a) {
+    const weeks = E.weeklyPartSets(a, today(), 4), avg = k => Math.round(weeks.reduce((s2, w) => s2 + w.counts[k], 0) / 4 * 10) / 10;
+    const lv = v => v <= 0 ? 0 : v < 4 ? 1 : v < 7 ? 2 : v < 10 ? 3 : 4, val = Object.fromEntries(PART_ORDER.map(k => [k, avg(k)]));
+    const fill = k => `var(--heat-${lv(val[k])})`, t = k => `<title>${E.PARTS[k]}：週平均${val[k]}セット（直近4週）</title>`;
+    const fig = (cx, back) => `<g>
+      <circle cx="${cx}" cy="20" r="13" fill="var(--heat-n)"/><rect x="${cx - 6}" y="32" width="12" height="8" fill="var(--heat-n)"/>
+      <ellipse cx="${cx - 31}" cy="50" rx="12" ry="10" fill="${fill('shoulders')}">${t('shoulders')}</ellipse><ellipse cx="${cx + 31}" cy="50" rx="12" ry="10" fill="${fill('shoulders')}">${t('shoulders')}</ellipse>
+      ${back ? `<rect x="${cx - 22}" y="42" width="44" height="62" rx="9" fill="${fill('back')}">${t('back')}</rect>`
+        : `<rect x="${cx - 22}" y="42" width="44" height="34" rx="9" fill="${fill('chest')}">${t('chest')}</rect><rect x="${cx - 18}" y="79" width="36" height="27" rx="6" fill="var(--heat-n)"/>`}
+      <rect x="${cx - 47}" y="61" width="14" height="40" rx="7" fill="${fill('arms')}">${t('arms')}</rect><rect x="${cx + 33}" y="61" width="14" height="40" rx="7" fill="${fill('arms')}">${t('arms')}</rect>
+      <rect x="${cx - 49}" y="104" width="12" height="34" rx="6" fill="var(--heat-n)"/><rect x="${cx + 37}" y="104" width="12" height="34" rx="6" fill="var(--heat-n)"/>
+      ${back ? `<rect x="${cx - 22}" y="107" width="44" height="22" rx="9" fill="${fill('legs')}">${t('legs')}</rect>` : `<rect x="${cx - 20}" y="109" width="40" height="18" rx="6" fill="var(--heat-n)"/>`}
+      <rect x="${cx - 22}" y="131" width="20" height="50" rx="9" fill="${fill('legs')}">${t('legs')}</rect><rect x="${cx + 2}" y="131" width="20" height="50" rx="9" fill="${fill('legs')}">${t('legs')}</rect>
+      <rect x="${cx - 20}" y="184" width="16" height="36" rx="8" fill="${back ? fill('legs') : 'var(--heat-n)'}">${back ? t('legs') : ''}</rect><rect x="${cx + 4}" y="184" width="16" height="36" rx="8" fill="${back ? fill('legs') : 'var(--heat-n)'}">${back ? t('legs') : ''}</rect>
+      <text x="${cx}" y="236" text-anchor="middle" class="lv-axis">${back ? '後ろ' : '前'}</text></g>`;
+    const legend = ['なし', '4未満', '4〜6', '7〜9', '10以上'].map((l, i) => `<span class="lv-lg"><i style="background:var(--heat-${i})"></i>${l}</span>`).join('');
+    const list = PART_ORDER.map(k => `<span class="lv-lg">${E.PARTS[k]} <b>${val[k]}</b>${val[k] >= 10 ? ' ✓' : ''}</span>`).join('');
+    return `<svg class="lv-chart lv-map" viewBox="0 0 300 242" role="img" aria-label="部位別の刺激（直近4週の週平均セット数）">${fig(78, false)}${fig(222, true)}</svg>
+      <div class="lv-legend">${list}</div><div class="lv-legend">週平均セット数：${legend}</div>`;
+  }
+  function evidenceTable() {
+    loadEvidence();
+    const f = ui.hist || {}, order = { A: 0, B: 1, note: 2, C: 3 };
+    const rows = E.evidenceList().filter(r => !f.part || r.part === f.part).sort((a, b) => (a.part || '').localeCompare(b.part || '') || order[a.grade] - order[b.grade]);
+    return `<div class="lv-best-list">${rows.map(r => `<div class="lv-best-row"><div><b>${h(r.name)}</b><span class="lv-muted small">（${h(E.PART_LABELS[r.part] || '')}）</span> <span class="lv-grade g-${r.grade}">${GRADE_LABEL[r.grade]}</span></div><div class="small">${h(r.text)} ${evRef(r.ev)}</div></div>`).join('')}</div>`;
   }
   function bestsTable(a) {
     const f = ui.hist || {};
@@ -518,6 +557,7 @@
       </div>
       <div class="lv-card"><h3>種目別の推移</h3><select data-act="graphex" id="lvGraphEx">${exNames.map(k => { const st = a.byKey[k]; return `<option value="${h(k)}" ${k === ui.graphEx ? 'selected' : ''}>${h(st.name)}（${k.startsWith('*|') ? '店舗共通' : h(E.storeLabel(st.store))}）</option>`; }).join('')}</select>${exerciseChart(a)}</div>
       ${reviewHtml(a)}
+      <div class="lv-card"><h3>種目の根拠（研究）</h3>${evidenceTable()}<p class="lv-muted small">根拠A：種目どうしを直接比べた研究で筋肥大が大きかった。根拠B：やり方（伸びた位置の可動域）や部位別の研究。比較で劣る：比べた研究で小さかった側。研究のない種目には付けていません。多くは少人数・未経験者や女性が対象の研究で、あなたに同じ差が出るとは限りません。</p></div>
       <div class="lv-card"><h3>自己ベスト・推定1RM</h3>${bestsTable(a)}<p class="lv-muted small">推定1RMはEpley式（重量×(1+回数÷30)、回数は20回まで）の推定値で、実際に1回挙げた重さではありません。マシン・ケーブルは店舗・機器ごと、ダンベルは店舗共通。</p></div>
       <div class="lv-card"><h3>部位別の週間セット数（本セット）</h3>${weeklyChart(a)}</div>
       <div class="lv-card"><h3>頻度・時間・疲労度</h3>${sessionChart(a)}</div>
