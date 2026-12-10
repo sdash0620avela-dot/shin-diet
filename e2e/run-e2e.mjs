@@ -111,6 +111,8 @@ const seeded = seedCloud();
   check('ホームに今日の部位・店舗・時間・疲労度・痛み・開始ボタン', await page.locator('#trainRoot [data-act="start"]').isVisible() && (await page.locator('#trainRoot [data-act="fatigue"]').count()) === 5 && await page.locator('#lvPainInput').isVisible());
   check('メニューは横並びでなく、セットごとの行（区分・重量・回数・完了）で表示', (await page.locator('#trainRoot .lv-ex').first().locator('tr[data-si]').count()) >= 2 && (await page.locator('#trainRoot .lv-preview').count()) === 0);
   {
+    // 確定実績（前回の比較元）の自動登録が終わるのを待つ（公開URLは読み込みが遅く、登録前に確認してしまうため）
+    await page.waitForFunction(() => document.querySelectorAll('#trainRoot .lv-mark').length > 0, null, { timeout: 10000 }).catch(() => {});
     const coachTexts = await page.locator('#trainRoot .lv-coach').allInnerTexts();
     const marks = await page.locator('#trainRoot .lv-mark').allInnerTexts();
     check('各種目に「今日の目標」と前回からの変更（重量アップ・+回）を開かずに表示', coachTexts.length >= 3 && coachTexts.every(t => /目標：本セット\d+本・各\d+〜\d+回/.test(t)) && coachTexts.some(t => /重量アップ|\+\d+回/.test(t)) && marks.length >= 1, coachTexts.slice(0, 2).join(' / ').replace(/\s+/g, ' ').slice(0, 160));
