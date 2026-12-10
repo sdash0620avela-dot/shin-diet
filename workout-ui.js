@@ -224,6 +224,7 @@
       s.summary = E.summarizeSession(s, body);
       // 比較で問題が起きても、記録の保存は止めない
       try { s.comparison = E.compareSession(s, before); } catch (err) { s.comparison = []; console.error('比較の計算に失敗', err); }
+      try { s.prs = s.exercises.map(ex => { const b = E.bestsFor(before, s.store, ex.name); const hits = ex.sets.filter(x => x.done && x.type !== 'warmup').map(x => E.prCheck(b, x.weight, x.reps)).filter(Boolean); return hits.length ? { exercise: ex.name, items: [...new Set(hits.flat())] } : null; }).filter(Boolean); } catch (err) { s.prs = []; }
       if (!s.summary.totalSets && !confirm('完了したセットがありません。中止として記録しますか？')) { s.status = 'active'; s.finishedAt = null; return; }
       try { persistFinished(s); } catch (err) { s.status = 'active'; s.finishedAt = null; toast('保存できませんでした（端末の保存領域）。記録は実施中のまま残っています。'); console.error(err); return; }
       clearActive(s.id);
@@ -345,6 +346,13 @@
 
     return `<div class="lv-last">${main}</div>${other}${prompt}`;
   }
+  // 自己ベスト・推定1RM・フォーム動画（種目名で動画を検索）
+  function bestHtml(e) {
+    const active = readActive(), store = (active || ui.plan || {}).store || ui.store;
+    let b = null; try { b = E.bestsFor(analysis(), store, e.name); } catch (err) { b = null; }
+    const best = b ? (b.heavy ? `自己ベスト ${b.heavy.weight}×${b.heavy.reps}（${md(b.heavy.date)}）${b.e1 ? `｜推定1RM ${b.e1.value}kg（${b.e1.weight}×${b.e1.reps}・${md(b.e1.date)}）` : ''}` : `自己ベスト 自重×${b.reps.reps}（${md(b.reps.date)}）`) : '自己ベスト：まだ記録なし';
+    return `<div class="lv-best small"><span>${h(best)}</span><a class="lv-link" href="${h(E.formVideoUrl(e.name))}" target="_blank" rel="noopener">▶ フォーム動画</a></div>`;
+  }
   // 停滞の表示と入れ替え候補（本人が押した時だけ入れ替える。完了セットのある種目には出さない）
   function stallHtml(e) {
     if (e.stallDismissed || (e.sets || []).some(x => x.done)) return '';
@@ -370,6 +378,7 @@
     if (collapsed) return `<section class="lv-ex done" data-ei="${ei}">${head}<div class="lv-muted small">${e.sets.filter(x => x.done).map(x => `${wLabel(x.weight, e.equip)}×${x.reps}`).join('、')}</div></section>`;
     return `<section class="lv-ex ${all ? 'done' : ''}" data-ei="${ei}">${head}
       ${evidenceHtml(e)}
+      ${bestHtml(e)}
       ${stallHtml(e)}
       ${(() => { const cf = coachInfo(e); return cf ? `<div class="lv-coach"><div class="lv-coach-target">${h(cf.target)}</div>${cf.lines.map(l => `<div>・${h(l)}</div>`).join('')}</div>` : ''; })()}
       <div class="lv-muted small">レスト：<button type="button" class="lv-link" data-act="restedit">${e.restSec}秒</button></div>
@@ -453,12 +462,20 @@
         <div class="lv-cmp-row"><span>前回${c.prevDate ? '（' + md(c.prevDate) + '）' : ''}</span><span>${h(c.prev)}</span></div>${c.planned ? `<div class="lv-cmp-row"><span>予定</span><span>${h(c.planned)}</span></div>` : ''}<div class="lv-cmp-row"><span>今回</span><span>${h(c.now)}</span></div>
         ${c.detail ? `<div class="small">${h(c.detail)}</div>` : ''}${c.note ? `<div class="small lv-muted">予定の意図：${h(c.note)}</div>` : ''}</div>`).join('')}
       <p class="lv-muted small">前回は同じ店舗・同じ機器（ダンベルは店舗共通）の最新実績。前回より重い重量を扱えたら「更新」、アプリの予定を達成したら「予定どおり」と表示します。</p></div>
+      ${(s.prs || []).length ? `<div class="lv-card"><h3>🏆 自己ベスト更新</h3>${s.prs.map(p => `<div><b>${h(p.exercise)}</b>：${h(p.items.join('／'))}</div>`).join('')}<p class="lv-muted small">推定1RMはEpley式（重量×(1+回数÷30)）の推定値です。同じ店舗・同じ機器（ダンベルは店舗共通）で比較しています。</p></div>` : ''}
       <div class="lv-card"><h3>AI評価</h3><p class="lv-pre">${h(r.review)}</p><p class="lv-muted small">${r.reviewSource === 'ai' ? 'AIコーチの評価' : 'プログラムによる評価（AIの評価は取得でき次第表示）'}</p></div>
       ${targets ? `<div class="lv-card"><h3>次回目標</h3><table class="lv-table"><tbody>${targets}</tbody></table></div>` : ''}
       <div class="lv-bar"><button type="button" class="lv-primary" data-act="tohome">次回のメニューを見る</button></div>`;
   }
 
   /* ---------- 履歴・分析 ---------- */
+  function bestsTable(a) {
+    const f = ui.hist || {};
+    const rows = E.allBests(a).filter(r => (!f.store || !r.store || r.store === f.store) && (!f.part || r.part === f.part) && (!f.q || r.name.includes(f.q)));
+    if (!rows.length) return '<p class="lv-muted small">まだ記録がありません。</p>';
+    return `<div class="lv-best-list">${rows.map(r => `<div class="lv-best-row"><div><b>${h(r.name)}</b><span class="lv-muted small">（${r.store ? h(E.storeLabel(r.store)) : '店舗共通'}・${h(E.PART_LABELS[r.part] || r.part || '')}）</span> <a class="lv-link small" href="${h(E.formVideoUrl(r.name))}" target="_blank" rel="noopener">▶ フォーム</a></div>
+      <div class="small">${r.heavy ? `最高 ${r.heavy.weight}×${r.heavy.reps}（${md(r.heavy.date)}）` : `自重×${r.reps.reps}（${md(r.reps.date)}）`}${r.e1 ? `｜推定1RM <b>${r.e1.value}kg</b>（${r.e1.weight}×${r.e1.reps}・${md(r.e1.date)}）` : ''}</div></div>`).join('')}</div>`;
+  }
   function renderHistory() {
     const root = $('historyRoot'); if (!root) return;
     const a = analysis(), f = ui.hist, now = Date.parse(today());
@@ -478,6 +495,7 @@
           ${f.open === id ? `<div class="lv-hist-body">${s.exercises.map(e => `<div><b>${h(e.rawName || e.name)}</b><div class="lv-muted small">${e.sets.map(t => `${t.type === 'warmup' ? '準備' : '本'} ${wLabel(t.weight, e.equip)}×${t.reps}`).join('／')}</div></div>`).join('') || h(s.rawText || '')}</div>` : ''}</div>`; }).join('')}
       </div>
       <div class="lv-card"><h3>種目別の推移</h3><select data-act="graphex" id="lvGraphEx">${exNames.map(k => { const st = a.byKey[k]; return `<option value="${h(k)}" ${k === ui.graphEx ? 'selected' : ''}>${h(st.name)}（${k.startsWith('*|') ? '店舗共通' : h(E.storeLabel(st.store))}）</option>`; }).join('')}</select>${exerciseChart(a)}</div>
+      <div class="lv-card"><h3>自己ベスト・推定1RM</h3>${bestsTable(a)}<p class="lv-muted small">推定1RMはEpley式（重量×(1+回数÷30)、回数は20回まで）の推定値で、実際に1回挙げた重さではありません。マシン・ケーブルは店舗・機器ごと、ダンベルは店舗共通。</p></div>
       <div class="lv-card"><h3>部位別の週間セット数（本セット）</h3>${weeklyChart(a)}</div>
       <div class="lv-card"><h3>頻度・時間・疲労度</h3>${sessionChart(a)}</div>
       <div class="lv-card"><h3>体重・体組成</h3>${bodyChart()}<p class="lv-muted small">体組成計の単日の変動は水分などの影響を受けるため、筋肉の増減とは断定しません。</p><button type="button" class="sub" data-act="body">体重・体組成を記録</button></div>`;
@@ -742,6 +760,7 @@
         if (!s) break;
         const x = s.exercises[ei].sets[si];
         setEl.classList.toggle('done', x.done); btn.textContent = x.done ? '✓' : ''; btn.setAttribute('aria-pressed', x.done);
+        if (x.done && x.type !== 'warmup') { try { const pr = E.prCheck(E.bestsFor(analysis(), s.store, s.exercises[ei].name), x.weight, x.reps); if (pr) { toast(`🏆 自己ベスト更新！ ${pr.join('／')}`); setEl.classList.add('pr'); } } catch (err) {} }
         if (x.done) { startRest(s.exercises[ei].restSec || 90); const nx = setEl.nextElementSibling; const w = nx && nx.querySelector('[data-f="weight"]'); if (w && !w.value && x.weight !== null) w.value = x.weight; }
         if (s.exercises[ei].sets.every(t => t.done)) { exEl.classList.add('done'); }
         break;

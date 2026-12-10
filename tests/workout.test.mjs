@@ -515,3 +515,16 @@ test('worker voice_transcribe: audio → text (ja), falls back to the next model
     assert.equal(bad.status, 400);
   } finally { globalThis.fetch = realFetch; }
 });
+
+test('self-best and estimated 1RM (Epley, same store/equipment; dumbbells shared) and PR detection; form video search link', () => {
+  const a = E.analyze(confirmed, TODAY);
+  const b = E.bestsFor(a, 'shioda', 'レッグエクステンション');
+  assert.deepEqual(b.heavy, { weight: 90, reps: 13, date: '2026-11-17' });
+  assert.equal(b.e1.value, 129); // 90×(1+13/30)=129
+  assert.deepEqual(E.prCheck(b, 100, 10), ['最高重量 90kg → 100kg', '推定1RM 129kg → 133.5kg']);
+  assert.equal(E.prCheck(b, 90, 12), null);
+  assert.equal(E.bestsFor(a, 'honten', 'レッグエクステンション'), null); // マシンは他店の記録を使わない
+  assert.ok(E.bestsFor(a, 'honten', 'DBサイドレイズ')); // ダンベルは店舗共通
+  assert.ok(E.allBests(a).length >= 15);
+  assert.match(decodeURIComponent(E.formVideoUrl('ISOデクライン片側')), /^https:\/\/www\.youtube\.com\/results\?search_query=ISOデクラインプレス フォーム やり方$/);
+});

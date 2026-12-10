@@ -376,6 +376,32 @@ const seeded = seedCloud();
   await context.close();
 }
 {
+  // 自己ベスト・推定1RM・フォーム動画、自己ベスト更新の通知と結果画面・履歴の一覧
+  const { context, page } = await newDevice();
+  await page.goto(BASE); await ready(page);
+  await page.click('#trainRoot [data-act="store"][data-v="honten"]'); await page.click('#trainRoot [data-act="part"][data-v="chest"]'); await page.locator('#trainRoot .lv-ex').first().waitFor();
+  await page.waitForFunction(() => /自己ベスト \d/.test(document.querySelector('#trainRoot').innerText), null, { timeout: 10000 }).catch(() => {});
+  const cp = page.locator('#trainRoot .lv-ex', { hasText: 'チェストプレス' }).filter({ hasNotText: 'インクライン' }).first();
+  const bestLine = await cp.locator('.lv-best').innerText();
+  const href = await cp.locator('.lv-best a').getAttribute('href');
+  check('各種目に自己ベスト・推定1RM・フォーム動画のリンクを表示', /自己ベスト 89×10（11月24日）｜推定1RM \d+(\.5)?kg/.test(bestLine) && /^https:\/\/www\.youtube\.com\/results\?search_query=/.test(href) && /チェストプレス/.test(decodeURIComponent(href)), bestLine);
+  await page.click('#trainRoot [data-act="start"]'); await page.locator('.lv-live-head').waitFor();
+  const cpl = page.locator('#trainRoot .lv-ex', { hasText: 'チェストプレス' }).filter({ hasNotText: 'インクライン' }).first();
+  const mainRow = cpl.locator('tr[data-si]').filter({ hasText: '本1' }).first();
+  await mainRow.locator('[data-f="weight"]').fill('100'); await mainRow.locator('[data-f="reps"]').fill('12');
+  await mainRow.locator('[data-act="done"]').click();
+  const toastText = await page.locator('#lvToast').innerText().catch(() => '');
+  check('自己ベストを超えたセットは、その場で「自己ベスト更新」を通知', /自己ベスト更新！ 最高重量 89kg → 100kg/.test(toastText), toastText);
+  await page.click('[data-act="finish"]'); await page.click('[data-act="ffatigue"][data-v="2"]'); await page.click('[data-act="save"]');
+  await page.locator('.lv-stats').waitFor({ timeout: 6000 }).catch(() => {});
+  const result = await page.locator('#trainRoot').innerText();
+  check('終了後の結果に「自己ベスト更新」を表示', /🏆 自己ベスト更新/.test(result) && /チェストプレス：最高重量 89kg → 100kg/.test(result), (result.match(/🏆[^\n]*\n[^\n]*/) || [''])[0]);
+  await tab(page, '履歴');
+  const hist = await page.locator('#historyRoot').innerText();
+  check('履歴に自己ベスト・推定1RMの一覧（今日の更新を反映）', /自己ベスト・推定1RM/.test(hist) && /チェストプレス（本店・胸）/.test(hist) && /最高 100×12/.test(hist), (hist.match(/チェストプレス（本店[^\n]*\n[^\n]*/) || [''])[0]);
+  await context.close();
+}
+{
   // ダークモードで入力中の文字が見える／声で伝える（録音→文字→送信）
   const context = await browser.newContext({ ...devices['iPhone 13'], serviceWorkers: 'block', locale: 'ja-JP', timezoneId: 'Asia/Tokyo', colorScheme: 'dark' });
   await routeAll(context);

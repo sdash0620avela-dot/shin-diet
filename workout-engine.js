@@ -552,6 +552,39 @@
       reason: `停滞していた「${oldName}」と入れ替え（同じ動きで刺激を変える）。${ref.exposure ? `基準：${ref.exposure.date.slice(5).replace('-', '/')}の${formatSets(ref.exposure.main)}（最新の実績）。` : 'この店舗の記録がない種目です。準備セットで重量を確認してください。'}` };
   }
 
+  /* ---------- 自己ベストと推定1RM（同じ店舗・同じ機器、ダンベルは店舗共通。推定1RMはEpley式：重量×(1+回数/30)、回数は20回まで） ---------- */
+  function bestsOf(st) {
+    if (!st) return null;
+    let heavy = null, top = null, reps = null;
+    st.exposures.forEach(x => x.main.forEach(m => {
+      const w = num(m.weight), r = firstInt(m.reps); if (!r) return;
+      if (w > 0) {
+        if (!heavy || w > heavy.weight || (w === heavy.weight && r > heavy.reps)) heavy = { weight: w, reps: r, date: x.date };
+        const v = e1rm(w, r); if (!top || v > top.value) top = { value: Math.round(v * 2) / 2, weight: w, reps: r, date: x.date };
+      } else if (!reps || r > reps.reps) reps = { weight: null, reps: r, date: x.date };
+    }));
+    return heavy || reps ? { heavy, e1: top, reps, count: st.count } : null;
+  }
+  function bestsFor(analysis, store, name) { return bestsOf(latestFor(analysis, store, name).stat); }
+  // 今回のセットが自己ベストを超えたか（重量・推定1RM・自重は回数）
+  function prCheck(bests, weight, reps) {
+    const w = num(weight), r = firstInt(reps); if (!r) return null;
+    if (!bests) return null;
+    if (w > 0) {
+      const v = e1rm(w, r), out = [];
+      if (bests.heavy && w > bests.heavy.weight) out.push(`最高重量 ${bests.heavy.weight}kg → ${w}kg`);
+      if (bests.e1 && v > bests.e1.value + 0.01) out.push(`推定1RM ${bests.e1.value}kg → ${Math.round(v * 2) / 2}kg`);
+      return out.length ? out : null;
+    }
+    return bests.reps && r > bests.reps.reps ? [`自重の最高回数 ${bests.reps.reps}回 → ${r}回`] : null;
+  }
+  function allBests(analysis) {
+    return Object.values(analysis.byKey).map(st => ({ key: st.key, name: st.name, store: st.key.startsWith('*|') ? '' : st.store, part: st.part, ...(bestsOf(st) || {}) })).filter(x => x.heavy || x.reps)
+      .sort((a, b) => (a.part || '').localeCompare(b.part || '') || (b.e1 ? b.e1.value : 0) - (a.e1 ? a.e1.value : 0));
+  }
+  // フォーム動画：特定の動画は保証できないため、種目名で動画を検索するリンク（YouTube）
+  function formVideoUrl(name) { const e = exactEntry(variantKey(name)) || exactEntry(canonicalName(name)); return `https://www.youtube.com/results?search_query=${encodeURIComponent(`${e ? e.name : normName(name)} フォーム やり方`)}`; }
+
   function formatSets(sets) { return (sets || []).map(s => `${s.type === 'warmup' ? '準' : ''}${s.weight ?? '未定'}×${s.reps}`).join('、'); }
 
   /* ---------- セット単位の計画（即時・オフライン） ----------
@@ -1137,6 +1170,6 @@
 
   const api = { ENGINE_VERSION, fitPlanToTime, normName, hasHistory, latestFor, designWarmups, STORES, PARTS, PART_LABELS, ROTATION, EQUIP, CATALOG, DEFAULT_PROFILE, DEFAULT_RATINGS, STORE_EQUIPMENT, REST, normalizeStore, storeLabel, catalogEntry, exactEntry, guessEntry, canonicalName, equipOf, kindOf, inferPart, weightKey,
     parsePain, parseFreeText, parseImport, planFromImport, extractSessions, analyze, recommendPart, prefsNormalized, profileNormalized, ratingsNormalized, storeEquipment, planSession, progressMain, orderForFlow, estimateSeconds,
-    validatePlan, aiContext, localChat, applyPreferenceChanges, applyRatings, newSession, sessionExercise, summarizeSession, compareSession, localReview, planIntent, planStats, evidenceFor, coachFor, stallFor, swapOptions, swapExercise, caloriesFor, sessionRecordFields, planText, formatSets, e1rm };
+    validatePlan, aiContext, localChat, applyPreferenceChanges, applyRatings, newSession, sessionExercise, summarizeSession, compareSession, localReview, planIntent, planStats, evidenceFor, coachFor, stallFor, swapOptions, swapExercise, bestsFor, prCheck, allBests, formVideoUrl, caloriesFor, sessionRecordFields, planText, formatSets, e1rm };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.WorkoutEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);
