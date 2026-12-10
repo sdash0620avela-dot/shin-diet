@@ -461,8 +461,9 @@
     if (opts.hold) return { sets, note: opts.holdReason || '維持', changes: [] };
     const weighted = sets.filter(s => s.weight > 0);
     if (!weighted.length) { // 自重：回数で伸ばす
-      sets.forEach(s => { if (s.reps) s.reps += 1; });
-      return { sets, note: '自重のため各セット+1回', changes: [] };
+      const ci = sets.reduce((b, x, i) => x.reps && (b < 0 || x.reps < sets[b].reps) ? i : b, -1);
+      if (ci >= 0) { sets[ci].reps += 1; sets[ci].challenge = true; }
+      return { sets, note: ci >= 0 ? `${ci + 1}セット目だけ挑戦（できたら+1回）` : '維持', changes: [] };
     }
     const topW = Math.max(...weighted.map(s => s.weight)), lastI = sets.length - 1;
     const notes = [];
@@ -480,8 +481,13 @@
         notes.push(`${i + 1}セット目 ${from}→${s.weight}×${s.reps}（前回${prevReps}回で目安${lo}〜${hi}回の上限${prevReps > hi ? 'を超えた' : 'に到達'}→重量アップ）`);
         return;
       }
-      if (s.weight === topW && s.reps < hi) { s.reps += 1; notes.push(`${i + 1}セット目 +1回`); }
     });
+    // 回数を伸ばすのは「挑戦セット」1本だけ（1週間で全セット+1回は現実的でない）。重量を上げた種目では回数の挑戦はしない
+    const raised = sets.some((x, i) => (x.weight || 0) > (last[i] && last[i].weight || 0));
+    if (!raised) {
+      const ci = sets.findIndex(x => x.weight === topW && x.reps && x.reps < hi);
+      if (ci >= 0) { sets[ci].reps += 1; sets[ci].challenge = true; notes.push(`${ci + 1}セット目だけ挑戦（できたら+1回。前回と同じでも維持で成果）`); }
+    }
     return { sets, note: notes.join('／') || '維持', changes: notes };
   }
 
@@ -489,10 +495,10 @@
   function coachFor(analysis, store, e) {
     const entry = exactEntry(e.name) || guessEntry(e.name);
     const lo = entry ? entry.reps[0] : 8, hi = entry ? entry.reps[1] : 12;
-    const plan = (e.sets || []).filter(x => x.type !== 'warmup').map(x => ({ weight: num(x.plannedWeight ?? x.weight), reps: firstInt(x.plannedReps ?? x.reps) }));
+    const plan = (e.sets || []).filter(x => x.type !== 'warmup').map(x => ({ weight: num(x.plannedWeight ?? x.weight), reps: firstInt(x.plannedReps ?? x.reps), challenge: !!x.challenge }));
     const ref = latestFor(analysis, store, e.name), prev = ref.exposure ? ref.exposure.main.map(x => ({ weight: num(x.weight), reps: firstInt(x.reps) })) : [];
     const f = x => `${x.weight ?? '自重'}×${x.reps}`;
-    const target = `目標：本セット${plan.length}本・各${lo}〜${hi}回（上限に届いたら次回は重量アップ）`;
+    const target = `目標：本セット${plan.length}本・各${lo}〜${hi}回・あと1〜2回できる所で止める（上限に届いたら次回は重量アップ）`;
     const lines = [], marks = plan.map(() => '');
     if (!prev.length) return { target, lines: [], marks, hasPrev: false };
     const topPrev = Math.max(0, ...prev.map(x => x.weight || 0)), last = plan.length - 1;
@@ -502,12 +508,15 @@
       const pw = p.weight || 0, qw = q.weight || 0;
       if (qw > pw) { lines.push(`${i + 1}セット目 ${f(p)}→${f(q)}：重量アップ${p.reps >= hi ? `（前回${p.reps}回で上限${hi}回${p.reps > hi ? 'を超えた' : 'に到達'}）` : ''}`); marks[i] = '↑重量'; }
       else if (qw < pw) { lines.push(`${i + 1}セット目 ${f(p)}→${f(q)}：軽くしています`); marks[i] = '↓'; }
-      else if ((q.reps || 0) > (p.reps || 0)) { lines.push(`${i + 1}セット目 ${f(p)}→${f(q)}：+${q.reps - p.reps}回`); marks[i] = `+${q.reps - p.reps}回`; }
+      else if ((q.reps || 0) > (p.reps || 0)) { lines.push(q.challenge ? `${i + 1}セット目だけ挑戦 ${f(p)}→${f(q)}：できたら+${q.reps - p.reps}回（届かず前回と同じでも維持で成果）` : `${i + 1}セット目 ${f(p)}→${f(q)}：+${q.reps - p.reps}回`); marks[i] = q.challenge ? '挑戦' : `+${q.reps - p.reps}回`; }
       else if ((q.reps || 0) < (p.reps || 0)) { lines.push(`${i + 1}セット目 ${f(p)}→${f(q)}：回数を抑えています`); marks[i] = '↓'; }
       else if (i === last && i > 0 && qw < topPrev && q.reps > hi) { lines.push(`${i + 1}セット目 ${f(q)}：最後の軽めの追い込み（パンプ）`); marks[i] = 'パンプ'; }
     });
     if (prev.length > plan.length) lines.push(`前回より${prev.length - plan.length}セット少ない（予定時間・AIの調整）`);
-    if (!lines.length) lines.push('前回と同じ重量・回数（全セットで上限に届いたら次回は重量アップ）');
+    if (!lines.length) lines.push('前回と同じ重量・回数（上限に届いたら次回は重量アップ）');
+    // 本人の実際の伸び（推定1RMの推移）。一般論ではなく本人の記録で現実的なペースを示す
+    const st = ref.stat;
+    if (st && st.count >= 3 && st.growthPctPerWeek !== null && st.growthPctPerWeek !== undefined) lines.push(`あなたの記録の伸び：最近${Math.min(st.count, 8)}回で推定1RMが週${st.growthPctPerWeek > 0 ? '+' : ''}${st.growthPctPerWeek}%`);
     return { target, lines, marks, hasPrev: true };
   }
 
@@ -805,6 +814,7 @@
         const localTop = Math.max(latestTop, ...localMain.map(y => +y.weight || 0)), heavier = aiMain.some(x => (x.weight || 0) > localTop + 0.01); // アプリの基準案より重い日だけを「重い日」とみなす
         const cutReps = !heavier && aiMain.some(x => { const b = localMain.filter(y => y.weight === x.weight).reduce((m, y) => Math.max(m, y.reps || 0), 0); return b && x.reps < b - 1; });
         if (unexplained && !opts?.allowChange) { fixes.push(`${name}：AIの重量は最新実績（${stat.last.date.slice(5).replace('-', '/')} ${formatSets(stat.last.main)}）から説明できないため、最新実績を基準にした重量にしました`); sets = local.sets.map(x => ({ ...x })); }
+        else if (!opts?.allowChange && aiMain.filter((x, i) => stat.last.main[i] && x.weight === stat.last.main[i].weight && x.reps > stat.last.main[i].reps).length > 1) { fixes.push(`${name}：AIが複数セットの回数を上げていたため、挑戦は1セットだけにしました（1週間で全セット+1回は現実的でないため）`); sets = local.sets.map(x => ({ ...x })); }
         else if (cutReps && !opts?.allowChange) { fixes.push(`${name}：AIが理由なく回数を下げていたため、最新実績（${stat.last.date.slice(5).replace('-', '/')} ${formatSets(stat.last.main)}）を基準にした回数にしました`); sets = local.sets.map(x => ({ ...x })); }
         else if (local.sets.filter(x => x.type === 'warmup').length > sets.filter(x => x.type === 'warmup').length) sets = [...local.sets.filter(x => x.type === 'warmup').map(x => ({ ...x })), ...sets.filter(x => x.type === 'main')];
       }
@@ -926,7 +936,7 @@
   }
   function sessionExercise(e) {
     return { id: e.id || uid(), name: e.name, part: e.part, equip: e.equip || equipOf(e.name), restSec: e.restSec || 90, reason: e.reason || '', last: e.last || '', isNew: !!e.isNew, lr: false,
-      sets: (e.sets || []).map(s => ({ id: uid(), type: s.type === 'warmup' ? 'warmup' : 'main', plannedWeight: num(s.weight), plannedReps: firstInt(s.reps), weight: num(s.weight), reps: firstInt(s.reps), done: false, doneAt: null, rir: null, memo: '', side: '' })) };
+      sets: (e.sets || []).map(s => ({ id: uid(), type: s.type === 'warmup' ? 'warmup' : 'main', plannedWeight: num(s.weight), plannedReps: firstInt(s.reps), weight: num(s.weight), reps: firstInt(s.reps), challenge: !!s.challenge, done: false, doneAt: null, rir: null, memo: '', side: '' })) };
   }
 
   /* ---------- 集計（プログラムで正確に計算 spec 10・11・12） ---------- */
@@ -990,7 +1000,7 @@
       const pt = topOf(prev), pw = pt.weight || 0, cw = ct.weight || 0;
       // 予定の達成：予定のある本セットを、予定の重量以上・予定の回数以上で完了
       const withPlan = done.filter(s => firstInt(s.plannedReps));
-      const metPlan = withPlan.length > 0 && withPlan.length >= plannedSets.length && withPlan.every(s => (num(s.weight) ?? 0) >= (num(s.plannedWeight) ?? 0) && firstInt(s.reps) >= firstInt(s.plannedReps));
+      const metPlan = withPlan.length > 0 && withPlan.length >= plannedSets.length && withPlan.every(s => (num(s.weight) ?? 0) >= (num(s.plannedWeight) ?? 0) && firstInt(s.reps) >= firstInt(s.plannedReps) - (s.challenge ? 1 : 0)); // 挑戦セットは前回並みなら予定どおり
       const intent = planIntent(prev, plannedSets, e.reason);
       if (cw > pw) return { ...row, result: '更新', detail: `重量更新：前回最大${fmtSet(pt)} → 今回${fmtSet(ct)}`, note: intent };
       if (cw === pw) {

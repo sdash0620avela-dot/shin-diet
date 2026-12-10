@@ -193,6 +193,25 @@
       "authors": "Schoenfeld BJ, Grgic J, Krieger J",
       "url": "https://pubmed.ncbi.nlm.nih.gov/30558493/",
       "reflection": "部位の分割は本人の好みと通える日程を優先し、週合計セットで管理する。"
+    },
+    {
+      "id": "deficit-strength-vs-mass",
+      "verified": true,
+      "pmid": "34623696",
+      "doi": "10.1111/sms.14075",
+      "citation": "Murphy C, Koehler K. Scand J Med Sci Sports. 2022;32(1):125-137",
+      "finding": "エネルギー不足（減量）中のレジスタンストレーニングでは、除脂肪量の増加は妨げられるが、筋力の伸びは対照と同程度だった。約500kcal/日の不足で除脂肪量の増加が止まる推定。",
+      "rule": "減量中は記録の維持も成果として扱い、毎週の大幅な回数・重量の増加を前提にしない。回数の挑戦は1種目1セットまで。",
+      "title": "Energy deficiency impairs resistance training gains in lean mass but not strength: A meta-analysis and meta-regression",
+      "published": "2022-01",
+      "design": "メタアナリシス・メタ回帰",
+      "subjects": null,
+      "strength": null,
+      "limitations": "筋力の差がないという結果は研究数が限られた中での有意差なしで、同等の証明ではない",
+      "applicability": "減量中の本人の漸進ペースの前提",
+      "authors": "Murphy C, Koehler K",
+      "url": "https://pubmed.ncbi.nlm.nih.gov/34623696/",
+      "reflection": "挑戦セットは1種目1本、届かなくても前回並みなら「予定どおり」と評価する。"
     }
   ],
   "schema": [
