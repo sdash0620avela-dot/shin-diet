@@ -787,9 +787,9 @@
       if (!ui.autoOpened && readActive()) { ui.autoOpened = true; renderAll(false); return; }
       const focused = document.activeElement && /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
       if (focused || ui.renderedFor === signature()) return;
-      // 実施中：自分の実施中記録をクラウドへ写しただけの変更では画面全体を作り直さない（記録件数が変わった時だけ作り直す）
       const act = readActive();
-      if (act && ui.renderedFor && ui.renderedFor.split('|').slice(0, 2).join('|') === signature().split('|').slice(0, 2).join('|')) { ui.renderedFor = signature(); renderProgress(act); renderSaveState(act); return; }
+      // 実施中の画面を表示している間は、同期・確定実績の登録などで画面全体を作り直さない（入力中の画面が動かないように）
+      if (act && $('lvLiveHead')) { ui.renderedFor = signature(); renderProgress(act); renderSaveState(act); return; }
       if (!readActive() && !ui.result) ui.plan = null;
       renderAll();
     },
