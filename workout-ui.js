@@ -168,6 +168,7 @@
     saveActive(session, true);
     writeCoach(c => { c.lastStore = plan.store; c.active = session; });
     ui.result = null; ui.finishing = false; ui.editMode = false;
+    ui.autoOpened = true; // 実施中の画面はもう表示している（起動時の自動表示で作り直さない）
     renderAll(false); // 同じ画面のまま、完了チェックが使える状態にする
     window.scrollTo({ top: 0, behavior: 'auto' });
   }
