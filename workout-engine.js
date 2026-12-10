@@ -593,6 +593,40 @@
     return Object.values(analysis.byKey).map(st => ({ key: st.key, name: st.name, store: st.key.startsWith('*|') ? '' : st.store, part: st.part, ...(bestsOf(st) || {}) })).filter(x => x.heavy || x.reps)
       .sort((a, b) => (a.part || '').localeCompare(b.part || '') || (b.e1 ? b.e1.value : 0) - (a.e1 ? a.e1.value : 0));
   }
+  /* ---------- 振り返り：直近の自己ベスト、種目ごとの推定1RMの推移、部位別の週間セット数 ---------- */
+  const dayMs = d => Date.parse(d + 'T00:00:00Z');
+  function recentPRs(analysis, todayStr, days = 30) {
+    const since = dayMs(todayStr) - days * 86400000, out = [];
+    Object.values(analysis.byKey).forEach(st => {
+      let best = 0, heavy = 0;
+      st.exposures.forEach(x => {
+        const tops = x.main.filter(m => num(m.weight) > 0 && firstInt(m.reps));
+        if (!tops.length) return;
+        const e = tops.reduce((b, m) => { const v = e1rm(num(m.weight), firstInt(m.reps)); return !b || v > b.v ? { v, m } : b; }, null);
+        const hw = Math.max(...tops.map(m => num(m.weight)));
+        const isPR = (best > 0 && e.v > best + 0.01) || (heavy > 0 && hw > heavy);
+        if (isPR && dayMs(x.date) >= since) out.push({ name: st.name, store: st.key.startsWith('*|') ? '' : st.store, date: x.date, weight: num(e.m.weight), reps: firstInt(e.m.reps), e1: Math.round(e.v * 2) / 2, prevE1: Math.round(best * 2) / 2, heavier: heavy > 0 && hw > heavy ? { from: heavy, to: hw } : null });
+        best = Math.max(best, e.v); heavy = Math.max(heavy, hw);
+      });
+    });
+    return out.sort((a, b) => b.date.localeCompare(a.date));
+  }
+  function e1Trends(analysis, todayStr, monthsBack = 3) {
+    const since = dayMs(todayStr) - monthsBack * 30 * 86400000;
+    return Object.values(analysis.byKey).map(st => {
+      const pts = st.exposures.filter(x => x.top && x.top.e1rm).map(x => ({ date: x.date, v: Math.round(x.top.e1rm * 2) / 2, w: x.top.weight, r: x.top.reps }));
+      if (pts.length < 2) return null;
+      const cur = pts[pts.length - 1], base = pts.find(x => dayMs(x.date) >= since) || pts[0];
+      return { key: st.key, name: st.name, store: st.key.startsWith('*|') ? '' : st.store, part: st.part, current: cur, base, delta: Math.round((cur.v - base.v) * 2) / 2, points: pts.slice(-12) };
+    }).filter(Boolean).sort((a, b) => b.current.date.localeCompare(a.current.date) || a.name.localeCompare(b.name));
+  }
+  function weeklyPartSets(analysis, todayStr, weeks = 8) {
+    const end = dayMs(todayStr) + 86400000, out = [];
+    for (let w = weeks - 1; w >= 0; w--) out.push({ from: end - (w + 1) * 7 * 86400000, to: end - w * 7 * 86400000, counts: Object.fromEntries(Object.keys(PARTS).map(k => [k, 0])) });
+    analysis.sessions.forEach(s => { const t = dayMs(s.date), wk = out.find(w => t >= w.from && t < w.to); if (!wk) return;
+      s.exercises.forEach(e => { const p = (exactEntry(e.name) || guessEntry(e.name) || {}).part || s.part; if (PARTS[p]) wk.counts[p] += e.sets.filter(x => x.type !== 'warmup').length; }); });
+    return out.map(w => ({ ...w, label: new Date(w.from).toISOString().slice(5, 10).replace('-', '/'), total: Object.values(w.counts).reduce((a, b) => a + b, 0) }));
+  }
   // フォーム動画：特定の動画は保証できないため、種目名で動画を検索するリンク（YouTube）
   function formVideoUrl(name) { const e = exactEntry(variantKey(name)) || exactEntry(canonicalName(name)); return `https://www.youtube.com/results?search_query=${encodeURIComponent(`${e ? e.name : normName(name)} フォーム やり方`)}`; }
 
@@ -1186,6 +1220,6 @@
 
   const api = { ENGINE_VERSION, fitPlanToTime, normName, hasHistory, latestFor, designWarmups, STORES, PARTS, PART_LABELS, ROTATION, EQUIP, CATALOG, DEFAULT_PROFILE, DEFAULT_RATINGS, STORE_EQUIPMENT, REST, normalizeStore, storeLabel, catalogEntry, exactEntry, guessEntry, canonicalName, equipOf, kindOf, inferPart, weightKey,
     parsePain, parseFreeText, parseImport, planFromImport, extractSessions, analyze, recommendPart, prefsNormalized, profileNormalized, ratingsNormalized, storeEquipment, planSession, progressMain, orderForFlow, estimateSeconds,
-    validatePlan, aiContext, localChat, applyPreferenceChanges, applyRatings, newSession, sessionExercise, summarizeSession, compareSession, localReview, planIntent, planStats, evidenceFor, coachFor, stallFor, swapOptions, swapExercise, bestsFor, prCheck, allBests, formVideoUrl, setConfig, snapPlate, PLATE_EQUIP, caloriesFor, sessionRecordFields, planText, formatSets, e1rm };
+    validatePlan, aiContext, localChat, applyPreferenceChanges, applyRatings, newSession, sessionExercise, summarizeSession, compareSession, localReview, planIntent, planStats, evidenceFor, coachFor, stallFor, swapOptions, swapExercise, bestsFor, prCheck, allBests, formVideoUrl, recentPRs, e1Trends, weeklyPartSets, setConfig, snapPlate, PLATE_EQUIP, caloriesFor, sessionRecordFields, planText, formatSets, e1rm };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.WorkoutEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

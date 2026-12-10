@@ -427,6 +427,11 @@ const seeded = seedCloud();
   check('終了後の結果に「自己ベスト更新」を表示', /🏆 自己ベスト更新/.test(result) && /チェストプレス：最高重量 89kg → 100kg/.test(result), (result.match(/🏆[^\n]*\n[^\n]*/) || [''])[0]);
   await tab(page, '履歴');
   const hist = await page.locator('#historyRoot').innerText();
+  const rv = await page.locator('#historyRoot').innerText();
+  check('振り返り：直近30日の自己ベスト・推定1RMの推移・部位別の週間セット数（積み上げ棒と凡例）', /直近30日の自己ベスト更新/.test(rv) && /🏆 チェストプレス/.test(rv) && /種目ごとの推定1RMの推移/.test(rv) && /部位別の週間セット数（本セット・8週）/.test(rv) && (await page.locator('#historyRoot svg.lv-spark').count()) >= 1 && /週平均/.test(rv), (rv.match(/🏆 チェストプレス[^\n]*/) || [''])[0]);
+  await page.locator('.lv-card', { hasText: '直近30日の自己ベスト更新' }).screenshot({ path: join(OUT, 'v25-review-pr.png') });
+  await page.locator('.lv-card', { hasText: '種目ごとの推定1RMの推移' }).screenshot({ path: join(OUT, 'v25-review-trend.png') });
+  await page.locator('.lv-card', { hasText: '部位別の週間セット数（本セット・8週）' }).screenshot({ path: join(OUT, 'v25-review-weekly.png') });
   check('履歴に自己ベスト・推定1RMの一覧（今日の更新を反映）', /自己ベスト・推定1RM/.test(hist) && /チェストプレス（本店・胸）/.test(hist) && /最高 100×12/.test(hist), (hist.match(/チェストプレス（本店[^\n]*\n[^\n]*/) || [''])[0]);
   await context.close();
 }

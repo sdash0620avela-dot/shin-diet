@@ -549,3 +549,15 @@ test('plate step (12/10): plate/barbell weights move only in the user setting (d
   assert.equal(E.prefsNormalized({ plateStep: 2.5 }).plateStep, 2.5);
   assert.equal(E.prefsNormalized({}).plateStep, 10);
 });
+
+test('review: recent PRs (30 days), e1RM trends with delta vs ~3 months, weekly sets by part', () => {
+  const extra = { date: '2026-12-04', workoutSessions: [{ id: 'x', status: 'finished', store: 'shioda', part: 'legs', startedAt: '2026-12-04T08:00:00Z', finishedAt: '2026-12-04T09:00:00Z', exercises: [{ name: 'レッグエクステンション', sets: [{ type: 'main', weight: 100, reps: 11, done: true }] }] }] };
+  const a = E.analyze([...confirmed, extra], '2026-12-10');
+  const prs = E.recentPRs(a, '2026-12-10');
+  assert.equal(prs.length, 1); assert.equal(prs[0].name, 'レッグエクステンション'); assert.equal(prs[0].e1, 136.5); assert.deepEqual(prs[0].heavier, { from: 90, to: 100 });
+  const tr = E.e1Trends(a, '2026-12-10').find(t => t.name === 'レッグエクステンション');
+  assert.equal(tr.delta, 7.5); assert.equal(tr.base.date, '2026-11-17');
+  const wk = E.weeklyPartSets(a, '2026-12-10', 8);
+  assert.equal(wk.length, 8); assert.equal(wk[wk.length - 1].counts.legs, 1);
+  assert.equal(wk.reduce((s, w) => s + w.total, 0), 12 + 17 + 17 + 20 + 1); // 確定実績の本セット合計＋12/4
+});

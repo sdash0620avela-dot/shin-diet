@@ -471,6 +471,26 @@
   }
 
   /* ---------- 履歴・分析 ---------- */
+  /* ---------- 振り返り（直近の自己ベスト・推定1RMの推移・部位別の週間セット数） ---------- */
+  const PART_ORDER = ['chest', 'back', 'shoulders', 'legs', 'arms'];
+  function reviewHtml(a) {
+    const t = today(), prs = E.recentPRs(a, t, 30), trends = E.e1Trends(a, t, 3), weeks = E.weeklyPartSets(a, t, 8);
+    const storeTxt = st => st ? E.storeLabel(st) : '店舗共通';
+    const prHtml = prs.length ? prs.slice(0, 8).map(p => `<div class="lv-rv-row"><span>🏆 <b>${h(p.name)}</b><span class="lv-muted small">（${h(storeTxt(p.store))}）</span></span><span class="small">${md(p.date)}・${p.weight}×${p.reps}・推定1RM ${p.e1}kg${p.prevE1 ? `（+${Math.round((p.e1 - p.prevE1) * 2) / 2}kg）` : ''}</span></div>`).join('') : '<p class="lv-muted small">直近30日の自己ベスト更新はまだありません。</p>';
+    const spark = pts => { const W = 96, H = 28, vs = pts.map(p => p.v), mn = Math.min(...vs), mx = Math.max(...vs), y = v => mx === mn ? H / 2 : H - 3 - (v - mn) / (mx - mn) * (H - 6), x = i => pts.length === 1 ? W / 2 : 3 + i * (W - 6) / (pts.length - 1);
+      return `<svg class="lv-spark" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="推定1RMの推移"><polyline fill="none" stroke="var(--chart-1)" stroke-width="2" stroke-linejoin="round" points="${pts.map((p, i) => `${x(i).toFixed(1)},${y(p.v).toFixed(1)}`).join(' ')}"/>${pts.map((p, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(p.v).toFixed(1)}" r="${i === pts.length - 1 ? 3.5 : 6}" fill="${i === pts.length - 1 ? 'var(--chart-1)' : 'transparent'}"><title>${md(p.date)}：${p.w}×${p.r}・推定1RM ${p.v}kg</title></circle>`).join('')}</svg>`; };
+    const trHtml = trends.length ? trends.slice(0, 15).map(r => `<div class="lv-rv-row"><span><b>${h(r.name)}</b><span class="lv-muted small">（${h(storeTxt(r.store))}）</span><br><span class="lv-rv-big">${r.current.v}<small>kg</small></span> <span class="small ${r.delta > 0 ? 'lv-up' : ''}">${md(r.base.date)}から ${r.delta > 0 ? '+' : ''}${r.delta}kg</span></span>${spark(r.points)}</div>`).join('') : '<p class="lv-muted small">同じ種目の記録が2回以上たまると表示します。</p>';
+    // 部位別の週間セット数（本セット・8週）：積み上げ棒。各部位の直近4週平均と「週10セット以上」の目安を並べる
+    const W = 320, H = 150, padL = 22, padB = 18, maxT = Math.max(10, ...weeks.map(w => w.total)), bw = (W - padL) / weeks.length - 8, sc = v => v / maxT * (H - padB - 8);
+    const bars = weeks.map((w, i) => { let y0 = H - padB; const x = padL + i * ((W - padL) / weeks.length) + 4;
+      return PART_ORDER.map((k, j) => { const v = w.counts[k]; if (!v) return ''; const hgt = sc(v), y = y0 - hgt; y0 = y; return `<rect x="${x.toFixed(1)}" y="${(y + 1).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(1, hgt - 2).toFixed(1)}" rx="2" fill="var(--chart-${j + 1})"><title>${w.label}〜の週・${E.PARTS[k]}：${v}セット</title></rect>`; }).join('') + `<text x="${(x + bw / 2).toFixed(1)}" y="${H - 4}" text-anchor="middle" class="lv-axis">${i % 2 ? '' : w.label}</text>`; }).join('');
+    const avg4 = k => Math.round(weeks.slice(-4).reduce((s2, w) => s2 + w.counts[k], 0) / 4 * 10) / 10;
+    const legend = PART_ORDER.map((k, j) => `<span class="lv-lg"><i style="background:var(--chart-${j + 1})"></i>${E.PARTS[k]} 週平均${avg4(k)}${avg4(k) >= 10 ? ' ✓' : ''}</span>`).join('');
+    const chart = `<svg class="lv-chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="部位別の週間セット数（8週）"><line x1="${padL}" y1="${H - padB}" x2="${W}" y2="${H - padB}" stroke="var(--line)"/><text x="0" y="12" class="lv-axis">${maxT}</text>${bars}</svg>`;
+    return `<div class="lv-card"><h3>直近30日の自己ベスト更新</h3>${prHtml}</div>
+      <div class="lv-card"><h3>種目ごとの推定1RMの推移</h3>${trHtml}<p class="lv-muted small">推定1RM＝重量×(1+回数÷30)（推定値）。各回の本セットで最も高い値。比較は約3か月前（それより前の記録がない時は最初の記録）から。</p></div>
+      <div class="lv-card"><h3>部位別の週間セット数（本セット・8週）</h3>${chart}<div class="lv-legend">${legend}</div><p class="lv-muted small">部位ごとに週10セット以上で筋肥大の効果が大きい傾向（研究の目安）。✓は直近4週の平均が10セット以上。セット数は種目の主な部位で数えています（例：リアデルトフライは肩）。</p></div>`;
+  }
   function bestsTable(a) {
     const f = ui.hist || {};
     const rows = E.allBests(a).filter(r => (!f.store || !r.store || r.store === f.store) && (!f.part || r.part === f.part) && (!f.q || r.name.includes(f.q)));
@@ -497,6 +517,7 @@
           ${f.open === id ? `<div class="lv-hist-body">${s.exercises.map(e => `<div><b>${h(e.rawName || e.name)}</b><div class="lv-muted small">${e.sets.map(t => `${t.type === 'warmup' ? '準備' : '本'} ${wLabel(t.weight, e.equip)}×${t.reps}`).join('／')}</div></div>`).join('') || h(s.rawText || '')}</div>` : ''}</div>`; }).join('')}
       </div>
       <div class="lv-card"><h3>種目別の推移</h3><select data-act="graphex" id="lvGraphEx">${exNames.map(k => { const st = a.byKey[k]; return `<option value="${h(k)}" ${k === ui.graphEx ? 'selected' : ''}>${h(st.name)}（${k.startsWith('*|') ? '店舗共通' : h(E.storeLabel(st.store))}）</option>`; }).join('')}</select>${exerciseChart(a)}</div>
+      ${reviewHtml(a)}
       <div class="lv-card"><h3>自己ベスト・推定1RM</h3>${bestsTable(a)}<p class="lv-muted small">推定1RMはEpley式（重量×(1+回数÷30)、回数は20回まで）の推定値で、実際に1回挙げた重さではありません。マシン・ケーブルは店舗・機器ごと、ダンベルは店舗共通。</p></div>
       <div class="lv-card"><h3>部位別の週間セット数（本セット）</h3>${weeklyChart(a)}</div>
       <div class="lv-card"><h3>頻度・時間・疲労度</h3>${sessionChart(a)}</div>
