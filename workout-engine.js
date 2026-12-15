@@ -482,19 +482,26 @@
       if (!(s.weight > 0) || !s.reps) return;
       if (i === lastI && i > 0 && s.weight < topW && s.reps > hi) { notes.push(`${i + 1}セット目は最後の軽めの追い込み（パンプ）として維持`); return; }
       if (s.reps >= hi && !opts.noLoadIncrease) {
-        const step = stepFor(name, stat, s.weight), jumps = s.reps - hi >= 6 ? 2 : 1;
-        const from = `${s.weight}×${s.reps}`, prevReps = s.reps, e1 = s.weight * (1 + s.reps / 30);
-        let nw = r1(s.weight + step * jumps);
+        const step = stepFor(name, stat, s.weight), from = `${s.weight}×${s.reps}`, prevReps = s.reps, e1 = s.weight * (1 + s.reps / 30);
+        const predict = w => Math.floor(30 * (e1 / w - 1) + 1e-9); // 推定1RMから、その重さで何回できるか
+        let jumps = s.reps - hi >= 6 ? 2 : 1, nw = r1(s.weight + step * jumps);
         if (s.weight < topW && nw > topW) nw = topW; // 前半の軽いセットは最重量を超えない
         if (nw <= s.weight) nw = r1(s.weight + step);
-        s.reps = Math.max(lo, Math.min(hi, Math.floor(30 * (e1 / nw - 1))));
-        s.weight = nw;
-        notes.push(`${i + 1}セット目 ${from}→${s.weight}×${s.reps}（前回${prevReps}回で目安${lo}〜${hi}回の上限${prevReps > hi ? 'を超えた' : 'に到達'}→重量アップ）`);
+        if (jumps === 2 && predict(nw) < lo) nw = r1(s.weight + step);
+        const pr = predict(nw), floor = prevReps > hi ? lo - 2 : lo; // 上限を超えていた時は下限の2回手前まで許す（同じ重さで高回数を繰り返さない）
+        if (pr >= floor) { // 上げた重さでも目安の回数ができる見込みの時だけ上げる
+          s.reps = Math.min(hi, Math.max(pr, floor)); s.weight = nw;
+          notes.push(`${i + 1}セット目 ${from}→${s.weight}×${s.reps}（前回${prevReps}回で目安${lo}〜${hi}回の上限${prevReps > hi ? 'を超えた' : 'に到達'}。${nw}kgでの推定は${pr}回）`);
+        } else { // 重さの刻みが大きすぎる：無理な目標にせず、同じ重さで回数を伸ばしてから上げる
+          s.reps = prevReps + 1; s.challenge = true;
+          s.why = `${nw}kgでは推定${pr}回で目安の下限${lo}回に届かないため、まず${s.weight}kgで${s.reps}回（伸びたら${nw}kgへ）`;
+          notes.push(`${i + 1}セット目 ${s.why}`);
+        }
         return;
       }
     });
     // 回数を伸ばすのは「挑戦セット」1本だけ（1週間で全セット+1回は現実的でない）。重量を上げた種目では回数の挑戦はしない
-    const raised = sets.some((x, i) => (x.weight || 0) > (last[i] && last[i].weight || 0));
+    const raised = sets.some((x, i) => (x.weight || 0) > (last[i] && last[i].weight || 0)) || sets.some(x => x.why);
     if (!raised) {
       const ci = sets.findIndex(x => x.weight === topW && x.reps && x.reps < hi);
       if (ci >= 0) { sets[ci].reps += 1; sets[ci].challenge = true; notes.push(`${ci + 1}セット目だけ挑戦（できたら+1回。前回と同じでも維持で成果）`); }
@@ -506,7 +513,7 @@
   function coachFor(analysis, store, e) {
     const entry = exactEntry(e.name) || guessEntry(e.name);
     const lo = entry ? entry.reps[0] : 8, hi = entry ? entry.reps[1] : 12;
-    const plan = (e.sets || []).filter(x => x.type !== 'warmup').map(x => ({ weight: num(x.plannedWeight ?? x.weight), reps: firstInt(x.plannedReps ?? x.reps), challenge: !!x.challenge }));
+    const plan = (e.sets || []).filter(x => x.type !== 'warmup').map(x => ({ weight: num(x.plannedWeight ?? x.weight), reps: firstInt(x.plannedReps ?? x.reps), challenge: !!x.challenge, why: x.why || '' }));
     const ref = latestFor(analysis, store, e.name), prev = ref.exposure ? ref.exposure.main.map(x => ({ weight: num(x.weight), reps: firstInt(x.reps) })) : [];
     const f = x => `${x.weight ?? '自重'}×${x.reps}`;
     const target = `目標：本セット${plan.length}本・各${lo}〜${hi}回・あと1〜2回できる所で止める（上限に届いたら次回は重量アップ）`;
@@ -517,8 +524,9 @@
       const p = prev[i];
       if (!p) { lines.push(`${i + 1}セット目を追加（${f(q)}）`); marks[i] = '追加'; return; }
       const pw = p.weight || 0, qw = q.weight || 0;
-      if (qw > pw) { lines.push(`${i + 1}セット目 ${f(p)}→${f(q)}：重量アップ${p.reps >= hi ? `（前回${p.reps}回で上限${hi}回${p.reps > hi ? 'を超えた' : 'に到達'}）` : ''}`); marks[i] = '↑重量'; }
+      if (qw > pw) { const est = p.reps && pw > 0 ? Math.floor(30 * (pw * (1 + Math.min(p.reps, 20) / 30) / qw - 1) + 1e-9) : null; lines.push(`${i + 1}セット目 ${f(p)}→${f(q)}：重量アップ${p.reps >= hi ? `（前回${p.reps}回で上限${hi}回${p.reps > hi ? 'を超えた' : 'に到達'}${est !== null ? `・${qw}kgでの推定${est}回` : ''}）` : est !== null ? `（${qw}kgでの推定${est}回）` : ''}`); marks[i] = '↑重量'; }
       else if (qw < pw) { lines.push(`${i + 1}セット目 ${f(p)}→${f(q)}：軽くしています`); marks[i] = '↓'; }
+      else if ((q.reps || 0) > (p.reps || 0) && q.why) { lines.push(`${i + 1}セット目 ${f(p)}→${f(q)}：${q.why}`); marks[i] = `+${q.reps - p.reps}回`; }
       else if ((q.reps || 0) > (p.reps || 0)) { lines.push(q.challenge ? `${i + 1}セット目だけ挑戦 ${f(p)}→${f(q)}：できたら+${q.reps - p.reps}回（届かず前回と同じでも維持で成果）` : `${i + 1}セット目 ${f(p)}→${f(q)}：+${q.reps - p.reps}回`); marks[i] = q.challenge ? '挑戦' : `+${q.reps - p.reps}回`; }
       else if ((q.reps || 0) < (p.reps || 0)) { lines.push(`${i + 1}セット目 ${f(p)}→${f(q)}：回数を抑えています`); marks[i] = '↓'; }
       else if (i === last && i > 0 && qw < topPrev && q.reps > hi) { lines.push(`${i + 1}セット目 ${f(q)}：最後の軽めの追い込み（パンプ）`); marks[i] = 'パンプ'; }
@@ -597,22 +605,43 @@
   /* ---------- 種目の根拠（研究）：A＝種目を直接比べた研究で筋肥大が大きかった／B＝やり方（伸びた位置の可動域）や部位別の研究／C＝比較で劣った側
    * 研究がない種目には付けない（推測でランクを作らない）。詳細は science/evidence.json */
   const EX_EVIDENCE = {
-    'オーバーヘッドエクステンション': { grade: 'A', ev: 'overhead-triceps', text: '腕を頭上で行う肘伸ばしは、腕を体の横で行うより上腕三頭筋の増加が約1.4倍（長頭は約1.5倍）' },
+    'オーバーヘッドエクステンション': { select: true, grade: 'A', ev: 'overhead-triceps', text: '腕を頭上で行う肘伸ばしは、腕を体の横で行うより上腕三頭筋の増加が約1.4倍（長頭は約1.5倍）' },
     'ケーブルプレスダウン': { grade: 'C', ev: 'overhead-triceps', text: '腕を体の横で行う肘伸ばしは、頭上で行う（オーバーヘッド）より増加が小さかった。オーバーヘッド系も入れると効果的' },
     'スクワット': { grade: 'A', ev: 'full-squat', text: '深くしゃがむ方がハーフよりお尻・内ももの増加が大きい（太もも前は同程度）。痛みがなければ深く' },
     'レッグカール': { grade: 'note', ev: 'seated-leg-curl', text: '座って行う（シーテッド）方が、うつ伏せより太もも裏の増加が大きかった（約14%対9%）。機械が選べるならシーテッド' },
     'レッグエクステンション': { grade: 'B', ev: 'lengthened-knee-ext', text: '膝を深く曲げた位置（太もも前が伸びた位置）まで下ろす可動域を省かない' },
     'カーフプレス': { grade: 'B', ev: 'lengthened-calf', text: 'かかとを下ろしきる位置（ふくらはぎが伸びた位置）を省かない' },
-    'プリーチャーカール': { grade: 'B', ev: 'preacher-regional', text: '腕が伸びた位置で負荷が大きく、腕の先側（遠位）の二頭が大きくなった' },
+    'プリーチャーカール': { select: true, grade: 'B', ev: 'preacher-regional', text: '腕が伸びた位置で負荷が大きく、腕の先側（遠位）の二頭が大きくなった' },
     'EZバーカール': { grade: 'B', ev: 'initial-rom-curl', text: '肘を伸ばしきる側の可動域を省かない（伸びた位置で効かせる）' },
     'ダンベルカール': { grade: 'B', ev: 'initial-rom-curl', text: '肘を伸ばしきる側の可動域を省かない（伸びた位置で効かせる）' },
     'ケーブルカール': { grade: 'B', ev: 'initial-rom-curl', text: '肘を伸ばしきる側の可動域を省かない（伸びた位置で効かせる）' },
-    'インクラインDBプレス': { grade: 'B', ev: 'incline-press', text: 'インクラインは、フラットより胸の上側の厚みの増加が大きかった（筋力は同程度）' },
-    'スミスインクライン': { grade: 'B', ev: 'incline-press', text: 'インクラインは、フラットより胸の上側の厚みの増加が大きかった（筋力は同程度）' }
+    'インクラインDBプレス': { select: true, grade: 'B', ev: 'incline-press', text: 'インクラインは、フラットより胸の上側の厚みの増加が大きかった（筋力は同程度）' },
+    'スミスインクライン': { select: true, grade: 'B', ev: 'incline-press', text: 'インクラインは、フラットより胸の上側の厚みの増加が大きかった（筋力は同程度）' }
   };
   const GRADE_SCORE = { A: 3, B: 1, note: 0, C: -1 };
   function exEvidence(name) { const e = EX_EVIDENCE[variantKey(name)] || EX_EVIDENCE[canonicalName(name)]; return e ? { ...e } : null; }
   function evidenceList() { return Object.entries(EX_EVIDENCE).map(([name, e]) => ({ name, part: (exactEntry(name) || {}).part || '', ...e })); }
+
+  /* ---------- 新しい種目の提案：研究の根拠がある種目のうち、今のメニューになく、あなたが最近やっていないもの（自動では入れない。本人が選ぶ） ---------- */
+  function suggestNew(analysis, store, part, planNames, ctxIn) {
+    const c = ctxIn || {}, prefs = prefsNormalized(c.prefs), profile = profileNormalized(c.profile), ratings = ratingsNormalized(c.ratings), eqp = storeEquipment(store, c.prefs);
+    const ctx = { excluded: new Set([...(profile.excluded || []), ...prefs.avoid].map(canonicalName)), missing: new Set(eqp.missing.map(canonicalName)), ratings };
+    const inPlan = new Set((planNames || []).map(variantKey)), skip = new Set((c.skip || []).map(variantKey));
+    const planEv = (planNames || []).map(n => ({ n, ev: exEvidence(n) })).filter(x => x.ev);
+    return CATALOG.filter(x => x.part === part && !inPlan.has(variantKey(x.name)) && !skip.has(variantKey(x.name)))
+      .map(x => ({ x, ev: exEvidence(x.name), freq: partFrequency(analysis, part, x.name) }))
+      .filter(o => o.ev && o.ev.select && ['A', 'B'].includes(o.ev.grade) && o.freq <= 1 && !exerciseExcluded(o.x.name, ctx) && painHit(o.x.name, c.pain || {}) < 6 && (ratingFor(o.x.name, ratings, 'effect') || {}).value !== 'low')
+      .map(o => {
+        const ref = latestFor(analysis, store, o.x.name), replaces = planEv.find(p => p.ev.grade === 'C' && p.ev.ev === o.ev.ev);
+        return { name: o.x.name, grade: o.ev.grade, ev: o.ev.ev, score: (o.ev.grade === 'A' ? 3 : 1) + (replaces ? 3 : 0),
+          reason: `${replaces ? `今の「${replaces.n}」より効果が大きかった研究があります。` : ''}${o.ev.text}。${o.freq === 0 ? 'あなたはまだこの部位で記録がない種目です' : '最近1回だけの種目です'}。${ref.exposure ? `重さは前回（${ref.exposure.date.slice(5).replace('-', '/')} ${formatSets(ref.exposure.main)}）を基準に` : '重さは準備セットで決めてください'}`,
+          replaces: replaces ? replaces.n : '' };
+      }).sort((a, b) => b.score - a.score).filter((o, i, arr) => arr.findIndex(y => y.ev === o.ev) === i).slice(0, 2); // 同じ研究からは1つだけ
+  }
+  function newExercise(analysis, store, name, reason, ctxIn) {
+    const ex = swapExercise(analysis, store, '', name, ctxIn);
+    return { ...ex, reason: reason || ex.reason.replace(/^停滞していた「」と入れ替え（同じ動きで刺激を変える）。/, '') };
+  }
 
   /* ---------- 振り返り：直近の自己ベスト、種目ごとの推定1RMの推移、部位別の週間セット数 ---------- */
   const dayMs = d => Date.parse(d + 'T00:00:00Z');
@@ -974,6 +1003,9 @@
         const cutReps = !heavier && aiMain.some(x => { const b = localMain.filter(y => y.weight === x.weight).reduce((m, y) => Math.max(m, y.reps || 0), 0); return b && x.reps < b - 1; });
         if (unexplained && !opts?.allowChange) { fixes.push(`${name}：AIの重量は最新実績（${stat.last.date.slice(5).replace('-', '/')} ${formatSets(stat.last.main)}）から説明できないため、最新実績を基準にした重量にしました`); sets = local.sets.map(x => ({ ...x })); }
         else if (!opts?.allowChange && aiMain.filter((x, i) => stat.last.main[i] && x.weight === stat.last.main[i].weight && x.reps > stat.last.main[i].reps).length > 1) { fixes.push(`${name}：AIが複数セットの回数を上げていたため、挑戦は1セットだけにしました（1週間で全セット+1回は現実的でないため）`); sets = local.sets.map(x => ({ ...x })); }
+        else if (!opts?.allowChange && (() => { const e1b = Math.max(0, ...stat.last.main.map(m => (+m.weight > 0 && +m.reps > 0) ? +m.weight * (1 + Math.min(+m.reps, 20) / 30) : 0)); return e1b > 0 && aiMain.some(x => (x.weight || 0) > latestTop && x.reps > Math.floor(30 * (e1b / x.weight - 1)) + 1); })()) {
+          fixes.push(`${name}：AIの重さと回数は、最新実績（${stat.last.date.slice(5).replace('-', '/')} ${formatSets(stat.last.main)}）の推定1RMでは届かない目標だったため、アプリの基準にしました`); sets = local.sets.map(x => ({ ...x }));
+        }
         else if (cutReps && !opts?.allowChange) { fixes.push(`${name}：AIが理由なく回数を下げていたため、最新実績（${stat.last.date.slice(5).replace('-', '/')} ${formatSets(stat.last.main)}）を基準にした回数にしました`); sets = local.sets.map(x => ({ ...x })); }
         else if (local.sets.filter(x => x.type === 'warmup').length > sets.filter(x => x.type === 'warmup').length) sets = [...local.sets.filter(x => x.type === 'warmup').map(x => ({ ...x })), ...sets.filter(x => x.type === 'main')];
       }
@@ -1114,7 +1146,7 @@
   }
   function sessionExercise(e) {
     return { id: e.id || uid(), name: e.name, part: e.part, equip: e.equip || equipOf(e.name), restSec: e.restSec || 90, reason: e.reason || '', last: e.last || '', isNew: !!e.isNew, lr: false,
-      sets: (e.sets || []).map(s => ({ id: uid(), type: s.type === 'warmup' ? 'warmup' : 'main', plannedWeight: num(s.weight), plannedReps: firstInt(s.reps), weight: num(s.weight), reps: firstInt(s.reps), challenge: !!s.challenge, done: false, doneAt: null, rir: null, memo: '', side: '' })) };
+      sets: (e.sets || []).map(s => ({ id: uid(), type: s.type === 'warmup' ? 'warmup' : 'main', plannedWeight: num(s.weight), plannedReps: firstInt(s.reps), weight: num(s.weight), reps: firstInt(s.reps), challenge: !!s.challenge, why: s.why || '', done: false, doneAt: null, rir: null, memo: '', side: '' })) };
   }
 
   /* ---------- 集計（プログラムで正確に計算 spec 10・11・12） ---------- */
@@ -1241,6 +1273,6 @@
 
   const api = { ENGINE_VERSION, fitPlanToTime, normName, hasHistory, latestFor, designWarmups, STORES, PARTS, PART_LABELS, ROTATION, EQUIP, CATALOG, DEFAULT_PROFILE, DEFAULT_RATINGS, STORE_EQUIPMENT, REST, normalizeStore, storeLabel, catalogEntry, exactEntry, guessEntry, canonicalName, equipOf, kindOf, inferPart, weightKey,
     parsePain, parseFreeText, parseImport, planFromImport, extractSessions, analyze, recommendPart, prefsNormalized, profileNormalized, ratingsNormalized, storeEquipment, planSession, progressMain, orderForFlow, estimateSeconds,
-    validatePlan, aiContext, localChat, applyPreferenceChanges, applyRatings, newSession, sessionExercise, summarizeSession, compareSession, localReview, planIntent, planStats, evidenceFor, coachFor, stallFor, swapOptions, swapExercise, bestsFor, prCheck, allBests, formVideoUrl, recentPRs, e1Trends, weeklyPartSets, exEvidence, evidenceList, setConfig, snapPlate, PLATE_EQUIP, caloriesFor, sessionRecordFields, planText, formatSets, e1rm };
+    validatePlan, aiContext, localChat, applyPreferenceChanges, applyRatings, newSession, sessionExercise, summarizeSession, compareSession, localReview, planIntent, planStats, evidenceFor, coachFor, stallFor, swapOptions, swapExercise, bestsFor, prCheck, allBests, formVideoUrl, recentPRs, e1Trends, weeklyPartSets, exEvidence, evidenceList, suggestNew, newExercise, setConfig, snapPlate, PLATE_EQUIP, caloriesFor, sessionRecordFields, planText, formatSets, e1rm };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.WorkoutEngine = api;
 })(typeof window !== 'undefined' ? window : globalThis);

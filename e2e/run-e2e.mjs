@@ -471,6 +471,27 @@ const seeded = seedCloud();
   await context.close();
 }
 {
+  // コーチからの提案（研究の根拠がある、まだやっていない種目）と、設定の保存で記録が消えないこと
+  const { context, page } = await newDevice();
+  await page.goto(BASE); await ready(page);
+  await page.evaluate(() => { const k = 'shinDiet:e2e-owner:records'; const r = JSON.parse(localStorage.getItem(k) || '[]');
+    ['2026-11-01', '2026-11-08'].forEach(d => r.push({ date: d, updatedAt: new Date().toISOString(), workoutSessions: [{ id: 'arm-' + d, status: 'finished', store: 'shioda', part: 'arms', startedAt: d + 'T08:00:00Z', finishedAt: d + 'T09:00:00Z', exercises: [{ name: 'ケーブルプレスダウン', sets: [{ type: 'main', weight: 40, reps: 12, done: true }] }, { name: 'EZバーカール', sets: [{ type: 'main', weight: 30, reps: 10, done: true }] }] }] }));
+    localStorage.setItem(k, JSON.stringify(r));
+    const sk = 'shinDiet:e2e-owner:settings', st = JSON.parse(localStorage.getItem(sk) || '{}'); st.workoutCoach = { ...(st.workoutCoach || {}), removedNotes: [{ text: '保持テスト', removedAt: '2026-12-01T00:00:00Z' }] }; localStorage.setItem(sk, JSON.stringify(st)); });
+  await page.click('#trainRoot [data-act="store"][data-v="shioda"]'); await page.click('#trainRoot [data-act="part"][data-v="arms"]'); await page.locator('#trainRoot .lv-ex').first().waitFor();
+  const kept = await page.evaluate(() => (JSON.parse(localStorage.getItem('shinDiet:e2e-owner:settings')).workoutCoach.removedNotes || []).some(r => r.text === '保持テスト'));
+  check('設定を保存しても、整形対象外の記録（外した好みなど）が消えない', kept);
+  const sgCard = page.locator('#trainRoot .lv-suggest');
+  const sgText = (await sgCard.count()) ? await sgCard.innerText() : '';
+  check('コーチからの提案：研究の根拠がある未実施の種目（オーバーヘッドエクステンション 根拠A・プレスダウンとの入れ替え）', /コーチからの提案（新しい刺激）/.test(sgText) && /オーバーヘッドエクステンション\s*根拠A/.test(sgText) && /「ケーブルプレスダウン」と入れ替える/.test(sgText) && /約1\.4倍/.test(sgText), sgText.replace(/\s+/g, ' ').slice(0, 140));
+  await sgCard.locator('[data-act="sgadd"][data-v="オーバーヘッドエクステンション"]').first().click(); await page.waitForTimeout(400);
+  const names = await page.evaluate(() => WorkoutUI._ui.plan.exercises.map(e => e.name));
+  await page.reload(); await ready(page);
+  const names2 = await page.locator('#trainRoot .lv-ex-title').allInnerTexts();
+  check('提案の「入れ替える」で入れ替わり、再読み込み後も維持', names.includes('オーバーヘッドエクステンション') && !names.includes('ケーブルプレスダウン') && names2.some(t => t.includes('オーバーヘッドエクステンション')) && !names2.some(t => t.includes('ケーブルプレスダウン')), names.join('/'));
+  await context.close();
+}
+{
   // 停滞したら入れ替え候補を出し、押した時だけ入れ替える（再読み込みでも戻らない）
   const { context, page } = await newDevice();
   await page.goto(BASE); await ready(page);

@@ -22,7 +22,8 @@
     const owner = isOwner(s);
     const profile = c.profile ? E.profileNormalized(c.profile) : owner ? E.profileNormalized(null) : { ...E.profileNormalized(null), age: null, heightCm: null, startWeight: +s.startWeight || null, goalWeight: +s.goalWeight || null, injuries: [], excluded: [], cautions: [] };
     const prefsN = E.prefsNormalized(c.prefs); E.setConfig(prefsN); // プレートの刻みなど、本人の設定を計算に反映
-    return { prefs: prefsN, profile, ratings: Array.isArray(c.ratings) ? c.ratings : owner ? E.DEFAULT_RATINGS.slice() : [], plans: c.plans && typeof c.plans === 'object' ? c.plans : {},
+    // 保存済みの項目は全部引き継ぐ（removedNotes・swaps・suggestSkip など、ここで整形しない項目も消さない）
+    return { ...c, prefs: prefsN, profile, ratings: Array.isArray(c.ratings) ? c.ratings : owner ? E.DEFAULT_RATINGS.slice() : [], plans: c.plans && typeof c.plans === 'object' ? c.plans : {},
       active: c.active || null, activeClearedAt: c.activeClearedAt || '', lastStore: c.lastStore || '', updatedAt: c.updatedAt || '', imports: Array.isArray(c.imports) ? c.imports : [], brief: String(c.brief || ''), finishedIds: Array.isArray(c.finishedIds) ? c.finishedIds : [], today: c.today || null };
   }
   function writeCoach(mutator) {
@@ -348,6 +349,17 @@
 
     return `<div class="lv-last">${main}</div>${other}${prompt}`;
   }
+  // コーチからの提案：研究の根拠がある、まだやっていない種目（押した時だけメニューに追加）
+  function suggestHtml(p) {
+    if (!p || readActive()) return '';
+    const c = coach(), key = `${today()}|${p.store}|${p.part}`, skip = (c.suggestSkip || {})[key] || [];
+    let list = []; try { list = E.suggestNew(analysis(), p.store, p.part, p.exercises.map(e => e.name), { prefs: c.prefs, profile: c.profile, ratings: c.ratings, pain: E.parsePain(ui.pain || ''), skip }); } catch (err) { list = []; }
+    if (!list.length) return '';
+    loadEvidence();
+    return `<div class="lv-card lv-suggest"><h3>コーチからの提案（新しい刺激）</h3>${list.map(o => `<div class="lv-sg-row"><div><b>${h(o.name)}</b> <span class="lv-grade">${o.grade === 'A' ? '根拠A' : '根拠B'}</span></div><div class="small">${h(o.reason)} ${evRef(o.ev)}</div>
+      <div class="lv-add-row2"><button type="button" class="lv-mini" data-act="sgadd" data-v="${h(o.name)}">${o.replaces ? `「${h(o.replaces)}」と入れ替える` : 'メニューに追加'}</button>${o.replaces ? `<button type="button" class="lv-mini" data-act="sgadd" data-v="${h(o.name)}" data-keep="1">両方やる（追加）</button>` : ''}<button type="button" class="lv-link small" data-act="sgskip" data-v="${h(o.name)}">今回はやらない</button></div></div>`).join('')}
+      <p class="lv-muted small">研究で効果が大きかった種目から、あなたが最近やっていないものを提案しています。自動では入れません。</p></div>`;
+  }
   // 研究の出典（science/evidence.json。オフラインでも端末のキャッシュから読む）
   const evidenceDb = { items: {}, loaded: false };
   function loadEvidence() { if (evidenceDb.loaded) return; evidenceDb.loaded = true; fetch('./science/evidence.json').then(r => r.json()).then(d => { (d.items || []).forEach(it => { evidenceDb.items[it.id] = it; }); if (!readActive()) renderAll(); }).catch(() => { evidenceDb.loaded = false; }); }
@@ -427,8 +439,9 @@
           ${(p.warnings || []).length ? `<details class="lv-note"><summary>注意 ${p.warnings.length}件</summary>${p.warnings.map(w => `<div>${h(w)}</div>`).join('')}</details>` : ''}
           ${(p.notes || []).length || (p.fixes || []).length ? `<details class="lv-note"><summary>メニュー作成の補足</summary>${[...(p.notes || []), ...(p.fixes || [])].map(n => `<div>${h(n)}</div>`).join('')}</details>` : ''}
           <p class="lv-muted small">開始前に重量・回数を直せます。完了チェックは開始後に使えます。</p></div>`;
+    const suggest = active ? '' : suggestHtml(p);
     const editBtn = `<div class="lv-edit-toggle"><button type="button" class="lv-mini" data-act="editmode" aria-pressed="${!!ui.editMode}">${ui.editMode ? '編集を終える' : '編集（並べ替え・削除・セット追加）'}</button></div>`;
-    root.innerHTML = `${head}${editBtn}
+    root.innerHTML = `${head}${suggest}${editBtn}
       ${p.exercises.map((e, ei) => exerciseCard(e, ei, !!active)).join('')}
       ${ui.editMode ? `<div class="lv-card">${addExerciseHtml(p.part)}</div>` : ''}
       ${active && ui.finishing ? finishHtml(active) : ''}
@@ -866,6 +879,14 @@
         toast(`「${cur.name}」を「${v}」に入れ替えました`); break; }
       case 'keepex': edit(t => { t.exercises[ei].stallDismissed = true; }); break;
       case 'voice': toggleVoice(); break;
+      case 'sgadd': {
+        const p = ui.plan; if (!p || readActive()) break;
+        const c = coach(), list = E.suggestNew(analysis(), p.store, p.part, p.exercises.map(e => e.name), { prefs: c.prefs, profile: c.profile, ratings: c.ratings });
+        const o = list.find(x => x.name === v); if (!o) break;
+        const nx = E.newExercise(analysis(), p.store, v, `コーチの提案で追加：${o.reason}`, { fatigue: ui.fatigue });
+        edit(t => { const i = o.replaces && !btn.dataset.keep ? t.exercises.findIndex(e => e.name === o.replaces) : -1; if (i >= 0) { t.removed = [...new Set([...(t.removed || []), o.replaces])]; t.exercises[i] = nx; } else t.exercises.push(nx); });
+        toast(`「${v}」を${o.replaces && !btn.dataset.keep ? `「${o.replaces}」と入れ替えました` : 'メニューに追加しました'}`); break; }
+      case 'sgskip': { const p = ui.plan; if (!p) break; const key = `${today()}|${p.store}|${p.part}`; writeCoach(c => { c.suggestSkip = c.suggestSkip || {}; c.suggestSkip[key] = [...new Set([...(c.suggestSkip[key] || []), v])]; Object.keys(c.suggestSkip).filter(k => !k.startsWith(today())).forEach(k => delete c.suggestSkip[k]); }); renderAll(); break; }
       case 'restedit': { const cur = (readActive() || ui.plan).exercises[ei]; const sec = prompt('この種目のレスト（秒）', cur.restSec); if (sec && +sec > 0) edit((t) => { t.exercises[ei].restSec = Math.min(600, Math.round(+sec)); }); break; }
       case 'restpause': { const r = readRest(); if (!r) break; if (r.pausedLeft != null) { r.endAt = Date.now() + r.pausedLeft * 1000; r.pausedLeft = null; } else r.pausedLeft = restLeft(r); localStorage.setItem(restKey(), JSON.stringify(r)); renderRest(); break; }
       case 'restplus': { const r = readRest(); if (!r) break; if (r.pausedLeft != null) r.pausedLeft += 30; else r.endAt += 30000; localStorage.setItem(restKey(), JSON.stringify(r)); renderRest(); break; }

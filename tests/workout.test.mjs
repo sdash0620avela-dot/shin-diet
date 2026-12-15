@@ -136,7 +136,7 @@ test('AI output validation: excluded/missing removed, absurd weights corrected, 
   const names = v.exercises.map(e => e.name);
   assert.ok(names.includes('シーテッドロー') && !names.includes('マシンプルオーバー') && !names.includes('バーベルベントオーバーロウ'), names.join()); // 除外・設備なしは外す（前回の構成の種目はAIが外しても戻す）
   const main = v.exercises.find(e => e.name === 'シーテッドロー').sets.filter(x => x.type === 'main');
-  assert.deepEqual(main.map(x => x.weight), [67.5, 67.5, 67.5]); // 最新実績（11/25 67.5×12・67.5×11・60×13）基準。60×13は上限13回到達で重量アップ
+  assert.deepEqual(main.map(x => x.weight), [67.5, 67.5, 60]); // 60×13は上限到達だが67.5kgでは推定8回で下限10回に届かないため、まず60kgで回数を伸ばす
   assert.ok(v.fixes.some(f => /説明できない/.test(f)));
   assert.equal(E.validatePlan({ exercises: [] }, local, a), null);
 });
@@ -412,7 +412,7 @@ test('user report 12/6: same exercise under different wording is not added twice
 
 test('user rule 12/10: reps above range on the same weight → weight goes up; light high-rep set allowed only as the last (pump) set', () => {
   const run = (n, a) => E.progressMain(a.map(([weight, reps]) => ({ weight, reps })), n, null, {}).sets.map(x => [x.weight, x.reps]);
-  assert.deepEqual(run('DBサイドレイズ', [[8, 21], [12, 16], [16, 12], [12, 17]])[0], [10, 12]); // 本セット前の8kg×21は重量アップ
+  assert.deepEqual(run('DBサイドレイズ', [[8, 21], [12, 16], [16, 12], [12, 17]])[0], [10, 10]); // 本セット前の8kg×21は重量アップ（10kgでの推定は10回）
   assert.deepEqual(run('チェストプレス', [[82, 13], [82, 11], [89, 10], [61, 20]])[3], [61, 20]); // 最後の軽い高回数＝パンプは維持
   assert.deepEqual(run('レッグプレス', [[170, 15], [170, 12], [150, 15]]), [[180, 12], [170, 12], [160, 12]]);
   assert.deepEqual(E.progressMain([{ weight: 40, reps: 12 }], 'マシンショルダープレス', null, { hold: true, holdReason: '痛み' }).sets.map(x => [x.weight, x.reps]), [[40, 12]]); // 痛み・疲労時は上げない
@@ -420,7 +420,7 @@ test('user rule 12/10: reps above range on the same weight → weight goes up; l
   const p = E.planSession({ store: 'shioda', part: 'shoulders', analysis: a, today: TODAY, minutes: 60 });
   const c = E.coachFor(a, 'shioda', p.exercises.find(e => e.name === 'DBサイドレイズ'));
   assert.match(c.target, /目標：本セット\d本・各12〜20回/);
-  assert.ok(c.lines.some(l => /8×21→10×12：重量アップ（前回21回で上限20回を超えた）/.test(l)), c.lines.join(' / '));
+  assert.ok(c.lines.some(l => /8×21→10×10：重量アップ（前回21回で上限20回を超えた・10kgでの推定10回）/.test(l)), c.lines.join(' / '));
 });
 
 test('user rule 12/10 (2): only ONE challenge set (+1 rep) per exercise, never +1 on every set; a missed challenge by 1 rep still counts as 予定どおり', () => {
@@ -535,7 +535,7 @@ test('plate step (12/10): plate/barbell weights move only in the user setting (d
   assert.deepEqual(run('レッグプレス', [[170, 15]]), [180]);
   assert.deepEqual(run('ベンチプレス', [[80, 12]]), [90]);
   assert.deepEqual(run('レッグエクステンション', [[90, 15]]), [95]); // マシンは5kg
-  E.setConfig({ plateStep: 20 }); assert.deepEqual(run('レッグプレス', [[170, 15]]), [190]);
+  E.setConfig({ plateStep: 20 }); assert.deepEqual(run('レッグプレス', [[170, 15]]), [170]); // 190kgでは推定10回で下限12回に届かない→まず170kgで回数
   E.setConfig({ plateStep: 5 }); assert.deepEqual(run('レッグプレス', [[170, 15]]), [175]);
   E.setConfig({});
   assert.equal(E.snapPlate('レッグプレス', 172.5, 170), 170);
@@ -574,4 +574,50 @@ test('exercise evidence grades: only exercises with verified studies; every refe
   const opts = E.swapOptions(a, 'honten', 'arms', 'ケーブルプレスダウン', ['ケーブルプレスダウン'], {});
   assert.equal(opts[0].name, 'オーバーヘッドエクステンション', JSON.stringify(opts));
   assert.match(opts[0].basis, /根拠A/);
+});
+
+test('user report 12/15: no impossible weight jumps (60×12→65×10, 40×12→50×10); raise only when the estimated reps at the new weight reach the range', () => {
+  E.setConfig({});
+  const r1 = E.progressMain([{ weight: 65, reps: 10 }, { weight: 60, reps: 12 }, { weight: 65, reps: 10 }], 'ラットプルダウン・ワイド', null, {});
+  assert.deepEqual(r1.sets.map(x => [x.weight, x.reps]), [[65, 10], [60, 13], [65, 10]]);
+  assert.match(r1.sets[1].why, /65kgでは推定8回で目安の下限10回に届かないため、まず60kgで13回/);
+  E.setConfig({ plateStep: 10 });
+  const r2 = E.progressMain([{ weight: 40, reps: 12 }], 'EZバーカール', null, {});
+  assert.deepEqual(r2.sets.map(x => [x.weight, x.reps]), [[40, 13]]); // 50kgにいきなり上げない
+  E.setConfig({});
+  // どの上げ方でも、目標回数は推定回数を超えない
+  for (const [n, w, r] of [['レッグエクステンション', 90, 15], ['マシンショルダープレス', 40, 12], ['チェストプレス', 82, 15], ['DBサイドレイズ', 8, 21]]) {
+    const x = E.progressMain([{ weight: w, reps: r }], n, null, {}).sets[0];
+    if (x.weight > w) assert.ok(x.reps <= Math.floor(30 * (w * (1 + Math.min(r, 20) / 30) / x.weight - 1)) + 2, `${n}: ${w}×${r}→${x.weight}×${x.reps}`);
+  }
+});
+
+test('AI plan with an unreachable target (40×12 → 50×10) is replaced by the app plan', () => {
+  E.setConfig({});
+  const S = (w, r) => ({ type: 'main', weight: w, reps: r, done: true });
+  const recs = ['2026-12-01', '2026-12-08'].map(d => ({ date: d, workoutSessions: [{ id: d, status: 'finished', store: 'shioda', part: 'arms', startedAt: d + 'T08:00:00Z', finishedAt: d + 'T09:00:00Z', exercises: [{ name: 'マシントライセプス', sets: [S(40, 12), S(40, 10)] }] }] }));
+  const a = E.analyze(recs, '2026-12-15');
+  const local = E.planSession({ store: 'shioda', part: 'arms', analysis: a, today: '2026-12-15', minutes: 60 });
+  const v = E.validatePlan({ exercises: [{ name: 'マシントライセプス', sets: [{ type: 'main', weight: 50, reps: 10 }, { type: 'main', weight: 40, reps: 10 }] }] }, local, a, {}, null, null);
+  const ex = v.exercises.find(e => e.name === 'マシントライセプス');
+  assert.ok(ex.sets.every(x => (x.weight || 0) <= 42.5), JSON.stringify(ex.sets));
+  assert.ok(v.fixes.some(f => /説明できない|推定1RMでは届かない目標/.test(f)), v.fixes.join());
+  const v2 = E.validatePlan({ exercises: [{ name: 'マシントライセプス', sets: [{ type: 'main', weight: 42.5, reps: 12 }, { type: 'main', weight: 40, reps: 10 }] }] }, local, a, {}, null, null);
+  assert.ok(v2.fixes.some(f => /推定1RMでは届かない目標/.test(f)), v2.fixes.join()); // 1段階の増量でも回数が無理なら採用しない
+});
+
+test('new-exercise suggestions: only selection evidence (A/B), not in the plan, not recently done; pressdown → overhead replaces', () => {
+  E.setConfig({});
+  const S = (w, r) => ({ type: 'main', weight: w, reps: r, done: true });
+  const recs = ['2026-12-01', '2026-12-08'].map(d => ({ date: d, workoutSessions: [{ id: d, status: 'finished', store: 'shioda', part: 'arms', startedAt: d + 'T08:00:00Z', finishedAt: d + 'T09:00:00Z', exercises: [{ name: 'ケーブルプレスダウン', sets: [S(40, 12)] }, { name: 'EZバーカール', sets: [S(30, 10)] }] }] }));
+  const a = E.analyze(recs, '2026-12-15');
+  const sg = E.suggestNew(a, 'shioda', 'arms', ['ケーブルプレスダウン', 'EZバーカール'], {});
+  assert.deepEqual(sg.map(x => x.name), ['オーバーヘッドエクステンション', 'プリーチャーカール']);
+  assert.equal(sg[0].replaces, 'ケーブルプレスダウン');
+  assert.ok(!sg.some(x => x.name === 'ケーブルカール')); // やり方の研究だけの種目は提案理由にしない
+  assert.equal(E.suggestNew(a, 'shioda', 'arms', ['ケーブルプレスダウン'], { skip: ['オーバーヘッドエクステンション', 'プリーチャーカール'] }).length, 0);
+  assert.equal(E.suggestNew(a, 'shioda', 'chest', ['チェストプレス'], {}).length, 1); // 同じ研究（インクライン）からは1つ
+  assert.equal(E.suggestNew(a, 'shioda', 'back', ['ラットプルダウン・ワイド'], {}).length, 0); // 根拠のない部位は提案しない
+  const nx = E.newExercise(a, 'shioda', 'オーバーヘッドエクステンション', 'コーチの提案で追加', {});
+  assert.equal(nx.reason, 'コーチの提案で追加'); assert.ok(nx.sets.some(x => x.type === 'main'));
 });
