@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>AI Life Navi v25.4 筋トレ専用AIコーチ</title>
+<title>AI Life Navi v25.5 筋トレ専用AIコーチ</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#007AFF">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -369,12 +369,25 @@ tr.done .lv-check{background:var(--good);color:#fff;border-color:var(--good)}tr.
 
 .updateNotice{display:none;position:fixed;left:16px;right:16px;top:max(12px,env(safe-area-inset-top));z-index:9999;background:#1C1C1E;color:#fff;border-radius:16px;padding:14px 16px;box-shadow:0 8px 28px #0004;align-items:center;gap:12px;font-size:14px;font-weight:700}.updateNotice.show{display:flex}.updateNotice button{margin-left:auto;width:auto;white-space:nowrap;padding:9px 14px;background:#fff;color:#007AFF;border-radius:10px}
 </style>
-</head>
+<style>
+#trainHomeCard,.lv-focus{background:linear-gradient(115deg,#102948,#16417a);color:white;border-radius:20px;padding:16px}
+#trainHomeCard :is(.lv-title,.lv-muted,.lv-eyebrow),.lv-focus *{color:white}
+.lv-focus strong{font-size:26px;display:block;line-height:1.45}
+.lv-focus button,#trainHomeCard button{background:#fff;color:#1249a5;border-radius:12px;font-weight:700;padding:10px;margin:6px 4px 0 0;min-height:44px}
+.lv-focus button:first-of-type{background:#115ee5;color:#fff}
+#trainRoot :is(.lv-check,.lv-chips button,.lv-seg button,.lv-mini,.lv-sets input),.lv-core{min-height:44px}
+#trainRoot .lv-check{min-width:44px}
+.lv-core{display:flex;align-items:center;gap:10px}.lv-core input{width:22px;height:22px}
+.lv-sets tr.lv-current{background:rgba(48,138,255,.15)}
+.lv-sets input{color:var(--text);font-size:17px}
+.lv-focus{margin:10px 0;overflow-wrap:anywhere}
+#trainRoot .lv-edit-toggle{display:flex;flex-wrap:wrap;gap:6px}
+</style></head>
 <body class="lv" data-record-focus="daily">
 <div id="updateNotice" class="updateNotice" role="status" aria-live="polite"><span>新しい版を利用できます</span><button type="button" onclick="location.reload()">更新する</button></div>
 
 <header class="app-header">
-  <div class="version-pill">v25.4 筋トレ専用AIコーチ</div>
+  <div class="version-pill">v25.5 筋トレ専用AIコーチ</div>
   <h1 id="appTitle">AI Diet</h1>
   <p id="appSubhead" class="subhead">自分の目標に合わせて記録・評価</p>
 </header>
@@ -834,7 +847,7 @@ if('serviceWorker' in navigator){
   }).catch(()=>{});
 }
 const $=id=>document.getElementById(id);
-const APP_VERSION='25.4';
+const APP_VERSION='25.5';
 const APP_PUBLIC_URL='https://sdash0620avela-dot.github.io/shin-diet/';
 const AI_CONSENT_VERSION='1';
 async function fetchWithTimeout(url,options={},timeoutMs=60000){

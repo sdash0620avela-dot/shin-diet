@@ -100,6 +100,29 @@ const activeSession = page => ls(page, K.active);
 /* ================= シナリオ ================= */
 const seeded = seedCloud();
 {
+  const {context,page}=await newDevice();
+  await page.goto(BASE); await ready(page);
+  await page.click('#trainRoot [data-act="part"][data-v="chest"]');
+  await page.click('#trainRoot [data-act="start"]');
+  await page.click('[data-act="quickdone"]');
+  const first=await activeSession(page);
+  check('今のセットを完了',first.exercises[0].sets[0].done);
+  await page.click('[data-act="park"]');
+  await page.click('#trainRoot [data-act="part"][data-v="arms"]');
+  await page.waitForTimeout(1600);
+  await page.click('#trainRoot [data-act="start"]');
+  check('保留中に別部位を開始',(await activeSession(page)).id!==first.id);
+  await page.click('[data-act="park"]');
+  await page.reload(); await ready(page);
+  await page.click('[data-act="unpark"][data-v="'+first.id+'"]',{timeout:5000});
+  const restored=await activeSession(page);
+  check('再起動後に開始時刻・完了・保留時間を復元',restored.startedAt===first.startedAt && restored.exercises[0].sets[0].done && restored.pausedMs>0);
+  await page.click('[data-act="quickadd"]');
+  check('種目追加へ直接移動',await page.locator('#lvAddSel').isVisible());
+  await context.close();
+}
+cloud.diet_records.clear(); cloud.diet_profiles.clear(); ai.calls.length=0; seedCloud();
+{
   const { context, page } = await newDevice();
   const t0 = Date.now(); await page.goto(BASE); await ready(page);
   const homeFirst = await page.locator('#home').innerText();
@@ -433,7 +456,7 @@ const seeded = seedCloud();
   const rv = await page.locator('#historyRoot').innerText();
   await page.waitForFunction(() => /研究：Chaves 2020/.test(document.getElementById('historyRoot').innerText), null, { timeout: 8000 }).catch(() => {});
   const evTxt = await page.locator('.lv-card', { hasText: '種目の根拠（研究）' }).innerText();
-  check('履歴に種目の根拠（研究）：根拠A/B/比較で劣る・研究へのリンク・研究のない種目には付けない', /オーバーヘッドエクステンション（腕）\s*根拠A/.test(evTxt) && /ケーブルプレスダウン（腕）\s*比較で劣る/.test(evTxt) && /研究：Maeo 2023/.test(evTxt) && !/ラットプルダウン/.test(evTxt), evTxt.split('\n').slice(1, 4).join(' | '));
+  check('履歴に種目の根拠（研究）：根拠A/B/比較で劣る・研究へのリンク・研究のない種目には付けない', /オーバーヘッドエクステンション（腕）\s*根拠A/.test(evTxt) && /ケーブルプレスダウン（腕）\s*比較で劣る/.test(evTxt) && /研究：Maeo 2023/.test(evTxt) && /研究：Andersen 2014/.test(evTxt) && /研究：Larsen 2025/.test(evTxt) && !/ニュートラルグリッププルダウン/.test(evTxt), evTxt.split('\n').slice(1, 4).join(' | '));
   check('振り返り：直近30日の自己ベスト・推定1RMの推移・部位別の週間セット数（積み上げ棒と凡例）', /直近30日の自己ベスト更新/.test(rv) && /🏆 チェストプレス/.test(rv) && /種目ごとの推定1RMの推移/.test(rv) && /部位別の週間セット数（本セット・8週）/.test(rv) && (await page.locator('#historyRoot svg.lv-spark').count()) >= 1 && /週平均/.test(rv), (rv.match(/🏆 チェストプレス[^\n]*/) || [''])[0]);
   await page.locator('.lv-card', { hasText: '直近30日の自己ベスト更新' }).screenshot({ path: join(OUT, 'v25-review-pr.png') }).catch(() => {}); // 目視確認用の画像。画面の再描画と重なっても止めない
   await page.locator('.lv-card', { hasText: '種目ごとの推定1RMの推移' }).screenshot({ path: join(OUT, 'v25-review-trend.png') }).catch(() => {}); // 目視確認用の画像。画面の再描画と重なっても止めない

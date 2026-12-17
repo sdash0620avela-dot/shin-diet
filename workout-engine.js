@@ -297,7 +297,7 @@
           id: s.id, date: r.date, store: storeOf(s.store), part: s.part || '', source: 'session', startedAt: s.startedAt, finishedAt: s.finishedAt,
           rating: s.feedback && s.feedback.overall || '', fatigue: num(s.fatigue ?? r.fatigue),
           pain: parsePain(`${s.pain || ''} ${s.feedback && s.feedback.pain || ''} ${s.feedback && s.feedback.note || ''}`), painText: s.pain || (s.feedback && s.feedback.pain) || '',
-          minutes: s.finishedAt && s.startedAt ? Math.round((Date.parse(s.finishedAt) - Date.parse(s.startedAt)) / 60000) : null,
+          minutes: s.finishedAt && s.startedAt ? Math.round((Date.parse(s.finishedAt) - Date.parse(s.startedAt) - (s.pausedMs || 0)) / 60000) : null,
           exercises: (s.exercises || []).map(e => ({
             name: canonicalName(e.name), rawName: e.name, equip: e.equip || equipOf(e.name), rating: e.rating || '',
             sets: (e.sets || []).filter(x => x && x.done).map(x => ({ type: x.type === 'warmup' ? 'warmup' : 'main', weight: num(x.weight), reps: firstInt(x.reps), rir: num(x.rir) })).filter(x => x.reps)
@@ -415,8 +415,8 @@
     const p = prefs && typeof prefs === 'object' ? prefs : {};
     const list = v => Array.isArray(v) ? v.map(x => String(x).trim()).filter(Boolean) : [];
     const stores = {};
-    Object.keys(STORES).forEach(id => { const s = p.stores && p.stores[id] || {}; stores[id] = { missing: list(s.missing).map(canonicalName), available: list(s.available).map(canonicalName) }; });
-    return { plateStep: [2.5, 5, 10, 20].includes(num(p.plateStep)) ? num(p.plateStep) : 10, unknownStoreAs: STORES[p.unknownStoreAs] ? p.unknownStoreAs : '', avoid: list(p.avoid).map(canonicalName), prefer: list(p.prefer).map(canonicalName), notes: list(p.notes), split: list(p.split).filter(x => PARTS[x]), stores, defaultMinutes: num(p.defaultMinutes), level: '' };
+    Object.keys(STORES).forEach(id => { const s = p.stores && p.stores[id] || {}; stores[id] = { ...s, plateStep:[2.5,5,10,20].includes(num(s.plateStep))?num(s.plateStep):null, missing: list(s.missing).map(canonicalName), available: list(s.available).map(canonicalName) }; });
+    return { coreByPart: Object.fromEntries(Object.keys(PARTS).filter(k => Array.isArray(p.coreByPart?.[k])).map(k=>[k,p.coreByPart[k].filter(n=>typeof n==="string").map(canonicalName)])), plateStep: [2.5, 5, 10, 20].includes(num(p.plateStep)) ? num(p.plateStep) : 10, unknownStoreAs: STORES[p.unknownStoreAs] ? p.unknownStoreAs : '', avoid: list(p.avoid).map(canonicalName), prefer: list(p.prefer).map(canonicalName), notes: list(p.notes), split: list(p.split).filter(x => PARTS[x]), stores, defaultMinutes: num(p.defaultMinutes), level: '' };
   }
   function profileNormalized(profile) { return { ...DEFAULT_PROFILE, ...(profile && typeof profile === 'object' ? profile : {}) }; }
   function ratingsNormalized(ratings) { return Array.isArray(ratings) ? ratings.filter(r => r && r.exercise && r.aspect) : DEFAULT_RATINGS.slice(); }
@@ -441,7 +441,7 @@
   function restFor(store, name) { const r = REST[store] || REST.honten; return kindOf(name) === 'compound' ? r.compound : r.isolation; }
   const PLATE_EQUIP = new Set(['plate', 'barbell', 'smith', 'ez']);
   const CONFIG = { plateStep: 10 };
-  function setConfig(prefs) { const v = num(prefs && prefs.plateStep); CONFIG.plateStep = [2.5, 5, 10, 20].includes(v) ? v : 10; return { ...CONFIG }; }
+  function setConfig(prefs) { const v = num(prefs && prefs.plateStep); CONFIG.coreByPart = prefs?.coreByPart || {}; CONFIG.plateStep = [2.5, 5, 10, 20].includes(v) ? v : 10; return { ...CONFIG }; }
   // プレート系の重量を刻みに合わせる（基準の重量から刻みの倍数だけ動かす。端数は下へ）
   function snapPlate(name, weight, base) {
     const w = num(weight); if (!(w > 0) || !PLATE_EQUIP.has(equipOf(name))) return w;
@@ -605,6 +605,9 @@
   /* ---------- 種目の根拠（研究）：A＝種目を直接比べた研究で筋肥大が大きかった／B＝やり方（伸びた位置の可動域）や部位別の研究／C＝比較で劣った側
    * 研究がない種目には付けない（推測でランクを作らない）。詳細は science/evidence.json */
   const EX_EVIDENCE = {
+    'ラットプルダウン・ワイド': { grade: 'note', ev: 'grip-load', text: '順手のラットプルでは広い握りで6回扱える重量が狭い握りや中幅より小さかった。筋肥大の比較ではない。幅の違う種目の重量をそのまま目標にしない' },
+    '片手ケーブルサイドレイズ': { grade: 'note', ev: 'raise-equipment', text: 'サイドレイズでの三角筋中部の筋厚増加はダンベルとケーブルで同程度。8週間の比較。肩痛への効果は不明。機器の空きと本人の好みを優先。重量は換算しない' },
+    'DBサイドレイズ': { grade: 'note', ev: 'raise-equipment', text: 'サイドレイズでの三角筋中部の筋厚増加はダンベルとケーブルで同程度。8週間の比較。肩痛への効果は不明。機器の空きと本人の好みを優先。重量は換算しない' },
     'オーバーヘッドエクステンション': { select: true, grade: 'A', ev: 'overhead-triceps', text: '腕を頭上で行う肘伸ばしは、腕を体の横で行うより上腕三頭筋の増加が約1.4倍（長頭は約1.5倍）' },
     'ケーブルプレスダウン': { grade: 'C', ev: 'overhead-triceps', text: '腕を体の横で行う肘伸ばしは、頭上で行う（オーバーヘッド）より増加が小さかった。オーバーヘッド系も入れると効果的' },
     'スクワット': { grade: 'A', ev: 'full-squat', text: '深くしゃがむ方がハーフよりお尻・内ももの増加が大きい（太もも前は同程度）。痛みがなければ深く' },
@@ -804,16 +807,29 @@
     return ses.filter(s => s.exercises.some(e => e.sets.length && variantKey(e.name) === k)).length;
   }
   function exPriority(analysis, part, name, ratings) {
-    const n = canonicalName(name), core = (CORE[part] || []).includes(variantKey(n)) || (CORE[part] || []).includes(n);
+    const n = canonicalName(name), core = ((CONFIG.coreByPart?.[part] ?? CORE[part]) || []).includes(variantKey(n)) || ((CONFIG.coreByPart?.[part] ?? CORE[part]) || []).includes(n);
     const good = (ratingFor(n, ratings || [], 'effect') || {}).value === 'good', high = /high|must/.test((ratingFor(n, ratings || [], 'priority') || {}).value || '');
     return (core ? 100 : 0) + (high ? 50 : 0) + (good ? 10 : 0) + partFrequency(analysis, part, n) * 3;
   }
-  function isCore(part, name) { return (CORE[part] || []).includes(variantKey(name)) || (CORE[part] || []).includes(canonicalName(name)); }
+  function isCore(part, name) { return ((CONFIG.coreByPart?.[part] ?? CORE[part]) || []).includes(variantKey(name)) || ((CONFIG.coreByPart?.[part] ?? CORE[part]) || []).includes(canonicalName(name)); }
   // 本人が続けている種目か（この部位で2回以上、または「よく効く」「優先」評価）
   function userKnows(analysis, part, name, ratings) {
     return partFrequency(analysis, part, name) >= 2 || (ratingFor(name, ratings || [], 'effect') || {}).value === 'good' || /high|must/.test((ratingFor(name, ratings || [], 'priority') || {}).value || '');
   }
+  // 計算中だけその店舗の設定を使う。別店舗の候補生成へ持ち越さない。
+  function withStore(store, prefs, calculate) {
+    if (!prefs) return calculate();
+    const previous = {...CONFIG};
+    try {
+      const p = prefsNormalized(prefs);
+      setConfig({...p,plateStep:p.stores[store]?.plateStep || p.plateStep});
+      return calculate();
+    } finally { Object.assign(CONFIG,previous); }
+  }
   function fitPlanToTime(plan, minutes, analysis, ctxIn) {
+    return withStore(plan.store,ctxIn?.prefs,()=>fitAtStore(plan,minutes,analysis,ctxIn));
+  }
+  function fitAtStore(plan, minutes, analysis, ctxIn) {
     const c = ctxIn || {}, store = plan.store, part = plan.part;
     const prefs = prefsNormalized(c.prefs), profile = profileNormalized(c.profile), ratings = ratingsNormalized(c.ratings), eqp = storeEquipment(store, c.prefs);
     const ctx = { excluded: new Set([...(profile.excluded || []), ...prefs.avoid].map(canonicalName)), missing: new Set(eqp.missing.map(canonicalName)), ratings };
@@ -909,7 +925,7 @@
     }
     // ④ 最後の手段：主力種目（優先度の高い順）に本セットを1つだけ追加（過去の最大を1つ超える）
     if (!plan.edited && budget - secs > 5 * 60) {
-      const top = [...exercises].sort((a, b) => exPriority(analysis, part, b.name, ratings) - exPriority(analysis, part, a.name, ratings)).filter((e, i, arr) => CORE[part] ? isCore(part, e.name) : i < 2); // 主力種目（脚：スクワット・レッグプレス・レッグエクステンション）。主力が決まっていない部位は優先度の上位2種目
+      const top = [...exercises].sort((a, b) => exPriority(analysis, part, b.name, ratings) - exPriority(analysis, part, a.name, ratings)).filter((e, i, arr) => (CONFIG.coreByPart?.[part] ?? CORE[part]) ? isCore(part, e.name) : i < 2); // 主力種目（脚：スクワット・レッグプレス・レッグエクステンション）。主力が決まっていない部位は優先度の上位2種目
       for (let round = 0; round < 2 && budget - secs > 5 * 60; round++) for (const e of top) { // 主力は最大2セットまで
         if (budget - secs <= 5 * 60) break;
         const mains = e.sets.filter(x => x.type === 'main'); if (!mains.length) continue;
@@ -924,6 +940,9 @@
   }
 
   function planSession(opts) {
+    return withStore(normalizeStore(opts?.store)||'honten',opts?.prefs,()=>planAtStore(opts));
+  }
+  function planAtStore(opts) {
     const o = opts || {};
     const store = normalizeStore(o.store) || 'honten', part = PARTS[o.part] ? o.part : 'chest';
     const prefs = prefsNormalized(o.prefs), profile = profileNormalized(o.profile), ratings = ratingsNormalized(o.ratings);
@@ -1008,6 +1027,9 @@
 
   /* ---------- AI出力の検証（spec 14） ---------- */
   function validatePlan(ai, localPlan, analysis, prefs, profile, ratings, opts) {
+    return withStore(localPlan?.store,prefs,()=>validateAtStore(ai,localPlan,analysis,prefs,profile,ratings,opts));
+  }
+  function validateAtStore(ai, localPlan, analysis, prefs, profile, ratings, opts) {
     if (!ai || !Array.isArray(ai.exercises) || !ai.exercises.length) return null;
     const store = localPlan.store, eqp = storeEquipment(store, prefs), p = prefsNormalized(prefs), prof = profileNormalized(profile), rt = ratingsNormalized(ratings);
     const ctx = { excluded: new Set([...(prof.excluded || []), ...p.avoid].map(canonicalName)), missing: new Set(eqp.missing.map(canonicalName)), ratings: rt };
@@ -1205,7 +1227,7 @@
     const done = session.exercises.map(e => ({ e, sets: e.sets.filter(s => s.done) })).filter(x => x.sets.length);
     const all = done.flatMap(x => x.sets), warm = all.filter(s => s.type === 'warmup'), main = all.filter(s => s.type !== 'warmup');
     const reps = s => firstInt(s.reps) || 0;
-    const minutes = session.finishedAt && session.startedAt ? Math.max(1, Math.round((Date.parse(session.finishedAt) - Date.parse(session.startedAt)) / 60000)) : null;
+    const minutes = session.finishedAt && session.startedAt ? Math.max(1, Math.round((Date.parse(session.finishedAt) - Date.parse(session.startedAt) - (session.pausedMs || 0)) / 60000)) : null;
     const planned = session.exercises.reduce((a, e) => a + e.sets.length, 0);
     const restAvg = done.length ? Math.round(done.reduce((a, x) => a + (x.e.restSec || 90), 0) / done.length) : null;
     return {
@@ -1284,7 +1306,7 @@
   // 日別記録の既存項目（旧形式）にも要約を書く（旧画面・ホーム集計との互換）
   function sessionRecordFields(session) {
     const done = session.exercises.map(e => ({ e, sets: e.sets.filter(s => s.done) })).filter(x => x.sets.length);
-    const minutes = session.finishedAt && session.startedAt ? Math.max(1, Math.round((Date.parse(session.finishedAt) - Date.parse(session.startedAt)) / 60000)) : null; // 時間不明は不明のまま
+    const minutes = session.finishedAt && session.startedAt ? Math.max(1, Math.round((Date.parse(session.finishedAt) - Date.parse(session.startedAt) - (session.pausedMs || 0)) / 60000)) : null; // 時間不明は不明のまま
     const planned = session.exercises.reduce((a, e) => a + e.sets.length, 0), completed = done.reduce((a, x) => a + x.sets.length, 0);
     const workoutExercises = done.map(({ e, sets }) => {
       const mains = sets.filter(s => s.type !== 'warmup'), pool = mains.length ? mains : sets;
