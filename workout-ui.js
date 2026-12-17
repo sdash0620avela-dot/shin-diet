@@ -173,7 +173,7 @@
     ui.result = null; ui.finishing = false; ui.editMode = false;
     ui.autoOpened = true; // 実施中の画面はもう表示している（起動時の自動表示で作り直さない）
     renderAll(false); // 同じ画面のまま、完了チェックが使える状態にする
-    window.scrollTo({ top: 0, behavior: 'auto' });
+    focusCurrentSet();
   }
   function mutate(fn, rerender = false) {
     const s = readActive(); if (!s) return null;
@@ -236,7 +236,7 @@
       ui.result = { session: s, review: E.localReview(s.summary, s.comparison), reviewSource: 'local', nextTargets: null };
       if (typeof update === 'function') update();
       renderAll();
-      window.scrollTo({ top: 0, behavior: 'auto' });
+      window.scrollTo({ top: 0, behavior: 'instant' });
       pregenerate(s.store, s.part);
       if (canAutoAi()) {
         aiPost({ kind: 'workout_review', summary: s.summary, comparison: s.comparison, session: s.exercises.map(e => ({ name: e.name, sets: e.sets.filter(x => x.done).map(x => `${x.type === 'warmup' ? '準' : '本'}${x.weight ?? '自重'}×${x.reps}`) })), context: contextFor(s.store, s.part), brief: coach().brief }, TIMEOUT.review)
@@ -306,7 +306,7 @@
     const kept = ids.map(id => [id, $(id) && $(id).value, document.activeElement && document.activeElement.id === id]).filter(([, v]) => v);
     const y = window.scrollY; fn();
     kept.forEach(([id, v, f]) => { const el = $(id); if (el) { el.value = v; if (f) el.focus(); } });
-    window.scrollTo(0, y);
+    if(window.scrollY!==y) window.scrollTo({top:y,behavior:"instant"});
   }
   function renderAll(keepScroll) {
     ui.renderedFor = signature();
@@ -316,7 +316,7 @@
 
   /* ---------- ホーム（今日の部位と前回情報） ---------- */
   function selectorsHtml() {
-    return `<div class="lv-card"><div class="lv-seg" role="group" aria-label="店舗">${Object.values(E.STORES).map(s => `<button type="button" class="${s.id === ui.store ? 'on' : ''}" data-act="store" data-v="${s.id}" aria-pressed="${s.id === ui.store}">${s.label}</button>`).join('')}</div>
+    return `<div class="lv-card setup"><div class="lv-row-label">店舗</div><div class="lv-seg" role="group" aria-label="店舗">${Object.values(E.STORES).map(s => `<button type="button" class="${s.id === ui.store ? 'on' : ''}" data-act="store" data-v="${s.id}" aria-pressed="${s.id === ui.store}">${s.label}</button>`).join('')}</div>
       <div class="lv-row-label">部位</div><div class="lv-chips five">${Object.entries(E.PARTS).map(([k, v]) => `<button type="button" class="${k === ui.part ? 'on' : ''}" data-act="part" data-v="${k}" aria-pressed="${k === ui.part}">${v}</button>`).join('')}</div>
       <div class="lv-row-label">予定時間</div><div class="lv-chips four">${[45, 60, 75, 90].map(m => `<button type="button" class="${m === ui.minutes ? 'on' : ''}" data-act="minutes" data-v="${m}">${m}分</button>`).join('')}</div>
       <div class="lv-row-label">疲労度</div><div class="lv-chips five">${[1, 2, 3, 4, 5].map(n => `<button type="button" class="${n === ui.fatigue ? 'on' : ''}" data-act="fatigue" data-v="${n}">${n}</button>`).join('')}</div>
@@ -331,22 +331,62 @@
     const box = $('lvFocus'); if (!box) return;
     document.querySelectorAll('#trainRoot tr.lv-current').forEach(row => row.classList.remove('lv-current'));
     const i = s.exercises.findIndex(e=>e.sets.some(x=>!x.done));
-    if (i < 0) { box.textContent='全セット完了。終了して結果を確認できます。'; return; }
+    if (i < 0) { delete box.dataset.key; box.textContent='全セット完了。終了して結果を確認できます。'; return; }
     const e=s.exercises[i], j=e.sets.findIndex(x=>!x.done), x=e.sets[j];
     document.querySelector(`#trainRoot [data-ei="${i}"] tr[data-si="${j}"]`)?.classList.add('lv-current');
-    box.innerHTML=`今のセット　${h(e.name)} ・ ${x.type==='main'?'本':'準備'}${e.sets.slice(0,j+1).filter(y=>y.type===x.type).length}
-      <strong>${h(wLabel(x.weight,e.equip))}${x.weight!=null && e.equip!=='bodyweight'?' kg':''} × ${h(x.reps ?? '—')}回</strong>
-      ${x.why ? h(x.why)+'<br>' : ''}<button data-act="quickdone">✓ セット完了</button><button data-act="jump">重量・回数を変更</button>`;
+    const count=e.sets.slice(0,j+1).filter(y=>y.type===x.type).length;
+    const unit=E.EQUIP[e.equip]?.unit||'kg';
+    const control=(field,label,value)=>`<div class="run-label">${h(label)}</div>
+      <div class="run-step">
+        <button data-act="step" data-field="${field}" data-v="-1" aria-label="${label}を減らす">−</button>
+        <button data-act="number" data-field="${field}" aria-label="${label}を直接入力">${h(value??'未定')}</button>
+        <button data-act="step" data-field="${field}" data-v="1" aria-label="${label}を増やす">＋</button>
+      </div>`;
+    const key=s.id+':'+i+':'+j;
+    if(box.dataset.key===key && box.querySelector('[data-act="quickdone"]')){
+      for(const el of box.querySelectorAll('[data-act="number"]')) el.textContent=x[el.dataset.field]??'未定';
+      return;
+    }
+    box.dataset.key=key;
+    box.innerHTML=`<div class="run-tag">今のセット　／　${x.type==='main'?'本セット':'準備'} ${count} / ${e.sets.filter(y=>y.type===x.type).length}</div>
+      <strong>${h(e.name)}</strong>
+      <div class="run-goal">目標　${h(wLabel(x.plannedWeight,e.equip))}${x.plannedWeight!=null?' kg':''} × ${h(x.plannedReps??'—')}回</div>
+      ${x.why ? '<div class="run-why">'+h(x.why)+'</div>' : ''}
+      ${e.equip==='bodyweight'?'':control('weight','重量 '+unit,x.weight)}
+      ${control('reps','回数',x.reps)}
+      <button data-act="quickdone">✓　セット完了</button>
+      <button data-act="jump">全セットを確認・修正　↓</button>`;
+  }
+  function focusCurrentSet(){
+    const focus=$('lvFocus');
+    if(focus) window.scrollTo({top:Math.max(0,window.scrollY+focus.getBoundingClientRect().top-($('lvLiveHead')?.offsetHeight||0)-8),behavior:'instant'});
+  }
+  function currentRow(){
+    const box=$('lvFocus');
+    if(!box?.dataset.key) return null;
+    const [i,j]=box.dataset.key.split(':').slice(-2).map(Number);
+    const e=readActive()?.exercises[i];
+    if(!e?.sets[j] || e.sets[j].done)return null;
+    if(!$('trainRoot').querySelector(`[data-ei="${i}"] tr[data-si="${j}"]`)){
+      mutate(s=>{s.exercises[i].collapsed=false;},true);
+    }
+    return $('trainRoot').querySelector(`[data-ei="${i}"] tr[data-si="${j}"]`);
   }
   function renderHome() {
     const box = $('trainHomeCard'); if (!box || !E) return;
     const active = readActive();
-    if (active) { box.innerHTML = `<div class="lv-eyebrow">筋トレ実施中</div><div class="lv-title">${h(E.storeLabel(active.store))}・${h(E.PARTS[active.part] || '')}</div><div class="lv-muted">開始 ${fmtTime(active.startedAt)}｜${h(active.date)}</div><button data-act="jump">続きから再開</button><button data-act="park">保留して今日の筋トレを作る</button>`; return; }
+    box.hidden=!!(!active && ui.result);
+    if(box.hidden){box.innerHTML='';return;}
+    if(active){
+      box.innerHTML=`<div class="run-context"><button data-act="resumeFocus">続きから再開</button><button data-act="park">保留して新規作成</button></div>`;
+      return;
+    }
     if (!ui.plan) resolvePlan();
     const now = new Date(), dateText = `${now.getMonth() + 1}月${now.getDate()}日（${'日月火水木金土'[now.getDay()]}）`;
-    if (!ui.part) { box.innerHTML = `<div class="lv-eyebrow">${dateText}</div><div class="lv-title">今日の部位を選択</div><div class="lv-muted">下の「部位」から今日の部位を押すと、その部位のメニューが出ます。</div>`; return; }
+    if (!ui.part) { box.innerHTML = `<div class="lv-eyebrow">${dateText}</div><div class="lv-title">今日の部位を選択</div><div class="run-tag">今日の筋トレを作る</div><div class="lv-muted">部位を選ぶと、その部位のメニューが出ます。</div>`; return; }
     const a = analysis(), lastPart = [...a.sessions].reverse().find(s => s.part === ui.part);
     box.innerHTML = `<div class="lv-eyebrow">${dateText}</div><div class="lv-title">今日は${h(E.PARTS[ui.part])}トレ</div>
+      ${ui.plan?`<div class="run-summary"><span>${ui.plan.exercises.length} 種目</span><span>${ui.plan.exercises.reduce((n,e)=>n+e.sets.length,0)} セット</span><span>約 ${E.planStats(ui.plan,ui.minutes).est} 分</span></div>`:''}
       <div class="lv-muted">${lastPart ? `前回：${md(lastPart.date)}｜${h(lastPart.store ? E.storeLabel(lastPart.store) : '店舗未記録')}${lastPart.minutes ? `｜${lastPart.minutes}分` : ''}` : 'この部位の記録はまだありません'}</div>`;
   }
 
@@ -444,14 +484,16 @@
       $('trainHomeCard').insertAdjacentHTML('beforeend', '<div id="lvParked">'+parkedHtml()+'</div>');
     }
     clearInterval(tick);
-    if (!active && ui.result) { root.innerHTML = resultHtml(ui.result); return; }
+    if (!active && ui.result) {
+      root.innerHTML = resultHtml(ui.result)+parkedHtml(); return;
+    }
     if (!active && !ui.plan) resolvePlan();
     if (!active && !ui.plan) { root.innerHTML = `${selectorsHtml()}<div class="lv-card"><p class="lv-muted">今日の部位を選んでください。</p></div>`; return; }
     const p = active || ui.plan;
     const done = active ? active.exercises.reduce((a, e) => a + e.sets.filter(x => x.done).length, 0) : 0, total = p.exercises.reduce((a, e) => a + e.sets.length, 0);
     const warmN = p.exercises.reduce((a, e) => a + e.sets.filter(x => x.type === 'warmup').length, 0);
     const head = active
-      ? `<div class="lv-live-head" id="lvLiveHead"><div class="lv-live-top"><b>${h(E.storeLabel(active.store))}・${h(E.PARTS[active.part] || '')}</b><span id="lvCount">${done}/${total}</span></div>
+      ? `<div class="lv-live-head" id="lvLiveHead"><div class="lv-live-top"><b>${md(active.date)}　${h(E.storeLabel(active.store))}・${h(E.PARTS[active.part] || '')}</b><span id="lvCount">${done}/${total}</span></div>
           <div class="lv-muted small">開始 ${fmtTime(active.startedAt)}｜経過 <span id="lvElapsed">0分</span>｜<span id="lvSaved">自動保存済み</span></div>
           <div class="lv-progress"><div id="lvBar" style="width:${total ? Math.round(done / total * 100) : 0}%"></div></div></div>`
       : `${selectorsHtml()}<div class="lv-card lv-plan-card"><div class="lv-plan-head">${sourceBadge(p)}<span class="lv-muted" id="lvPlanSummary">${h(planLine(p))}</span></div>
@@ -465,7 +507,7 @@
       ${p.exercises.map((e, ei) => exerciseCard(e, ei, !!active)).join('')}
       ${ui.editMode ? `<div class="lv-card">${addExerciseHtml(p.part)}</div>` : ''}
       ${active && ui.finishing ? finishHtml(active) : ''}
-      <div class="lv-bar">${active ? `<div id="lvRest" class="lv-rest"></div><button type="button" class="lv-primary ${ui.finishing ? 'sub' : ''}" data-act="finish">${ui.finishing ? '入力に戻る' : '終了する'}</button>` : `<div class="lv-bar-status small" data-lv-status role="status" aria-live="polite">${statusText()}</div><button type="button" class="lv-primary" data-act="start">この内容で筋トレを開始</button>`}</div>`;
+      <div class="lv-bar">${active ? `<div id="lvRest" class="lv-rest"></div><button type="button" class="lv-primary ${ui.finishing ? 'sub' : ''}" data-act="finish">${ui.finishing ? '入力に戻る' : '終了する'}</button>` : `<div class="lv-bar-status small" data-lv-status role="status" aria-live="polite">${statusText()}</div><button type="button" class="lv-primary" data-act="start">このメニューで開始</button>`}</div>`;
     if (active) { showNext(active); tick = setInterval(() => { renderElapsed(active); renderRest(); }, 1000); renderElapsed(active); renderRest(); renderSaveState(active); }
   }
   function finishHtml(s) {
@@ -499,8 +541,14 @@
     const s = r.session, m = s.summary, k = m.calories;
     const plan = coach().plans[planKey(s.store, s.part)];
     const targets = r.nextTargets && r.nextTargets.length ? r.nextTargets.map(t => `<tr><td>${h(t.exercise)}</td><td>${h(t.target)}</td></tr>`).join('') : plan ? plan.exercises.map(e => `<tr><td>${h(e.name)}</td><td>${h(e.sets.filter(x => x.type === 'main').map(x => `${wLabel(x.weight, e.equip)}×${x.reps}`).join('、'))}</td></tr>`).join('') : '';
-    return `<div class="lv-card"><div class="lv-eyebrow">保存しました</div><h3>${md(s.date)} ${h(E.storeLabel(s.store))}・${h(E.PARTS[s.part] || '')}トレ</h3>
-      <div class="lv-focus">${fmtTime(s.startedAt)} 〜 ${fmtTime(s.finishedAt)}<strong>${m.minutes}分　${k ? '推定 '+k.extra+' kcal' : '消費未算出'}</strong><button data-act="report">減量管理用にコピー</button></div>
+    return `<div class="lv-focus run-result">
+      <div class="run-tag">✓　保存しました　・　${md(s.date)}　${h(E.storeLabel(s.store))}</div>
+      <strong>${h(E.PARTS[s.part])}トレ完了</strong>
+      <div class="run-goal">${fmtTime(s.startedAt)} 〜 ${fmtTime(s.finishedAt)}${s.pausedMs?'（保留時間を除く）':''}</div>
+      <div class="run-pair"><div>実施時間<b>${m.minutes} 分</b></div><div>推定活動消費<b>${k?k.extra+' kcal':'未算出'}</b></div></div>
+      <div class="run-summary"><span>準備 ${m.warmupSets}</span><span>本 ${m.mainSets}</span><span>計 ${m.totalReps} 回</span></div>
+      <button data-act="report">減量管理用にコピー</button></div>
+      <div class="lv-card">
       <ul class="lv-stats"><li>トレーニング時間：<b>${m.minutes}分</b></li><li>総セット数：<b>${m.totalSets}セット</b></li><li>準備セット：<b>${m.warmupSets}セット</b></li><li>本セット：<b>${m.mainSets}セット</b></li>
       <li>総レップ数：<b>${m.totalReps}回</b></li><li>本セット：<b>${m.mainReps}回</b></li><li>疲労度：<b>${m.fatigue ? m.fatigue + '/5' : '未申告'}</b></li><li>痛み：<b>${h(m.pain || '未申告')}</b></li>
       <li>推定活動消費：<b>${k ? `約${k.extra}kcal` : '体重が未登録のため計算できません'}</b></li></ul>
@@ -870,9 +918,27 @@
         delete s.pausedAt;
         saveActive(s,true);
         writeCoach(d=>{ d.parked=d.parked.filter(x=>x.id!==v); d.activeClearedAt=''; });
-        ui.editMode=false; ui.finishing=false; ui.result=null; renderAll(false); window.scrollTo(0,0); break;
+        ui.editMode=false; ui.finishing=false; ui.result=null; renderAll(false); focusCurrentSet(); break;
       }
-      case 'quickdone': document.querySelector('#trainRoot tr.lv-current .lv-check')?.click(); break;
+      case 'resumeFocus': focusCurrentSet(); break;
+      case 'quickdone': {
+        currentRow()?.querySelector('.lv-check')?.click();
+        focusCurrentSet();
+        break;
+      }
+      case 'number':
+      case 'step': {
+        const field=btn.dataset.field;
+        const input=currentRow()?.querySelector(`input[data-f="${field}"]`);
+        if(!input) break;
+        if(act==='number'||input.value===''){
+          input.scrollIntoView({block:'center'});input.focus({preventScroll:true});input.select();break;
+        }
+        const step=field==='weight'?0.5:1;
+        input.value=String(Math.max(field==='weight'?0:1,Number(input.value)+Number(v)*step));
+        input.dispatchEvent(new Event('input',{bubbles:true}));
+        break;
+      }
       case 'jump': (document.querySelector('#trainRoot tr.lv-current') || $('lvFocus'))?.scrollIntoView({block:'center'}); break;
       case 'quickadd': ui.editMode=true; renderAll(false); $('lvAddSel')?.scrollIntoView({block:'center'}); break;
       case 'report': {

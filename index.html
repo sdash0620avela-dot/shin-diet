@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>AI Life Navi v25.5 筋トレ専用AIコーチ</title>
+<title>AI Life Navi v25.6 筋トレ専用AIコーチ</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#007AFF">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -382,12 +382,60 @@ tr.done .lv-check{background:var(--good);color:#fff;border-color:var(--good)}tr.
 .lv-sets input{color:var(--text);font-size:17px}
 .lv-focus{margin:10px 0;overflow-wrap:anywhere}
 #trainRoot .lv-edit-toggle{display:flex;flex-wrap:wrap;gap:6px}
-</style></head>
+</style><style>
+body.lv #lvToast{top:calc(8px + env(safe-area-inset-top));bottom:auto;pointer-events:none;text-align:center;font-size:13px;box-shadow:0 5px 18px #00183826}
+#trainRoot .lv-bar-status{font-size:13px;line-height:1.45;max-height:16vh;overflow:auto}
+@media(max-height:740px){
+#trainRoot #lvFocus{padding:12px 14px 4px}
+#lvFocus .run-label{margin:6px 0 2px}
+#lvFocus .run-step button{min-height:44px}
+#lvFocus [data-act=quickdone]{margin-top:10px;min-height:48px}
+#lvFocus .run-why{max-height:40px;overflow:auto}
+}
+#trainHomeCard[hidden]{display:none!important}
+#trainHomeCard,#trainRoot :is(#lvFocus,.run-result){background:radial-gradient(ellipse at 100% 0%,#2055a1,transparent 70%),#0c2243;border:0;box-shadow:0 8px 22px #10294a19;border-radius:22px;padding:18px}
+#trainHomeCard .lv-title{font-size:24px;font-weight:800;letter-spacing:.01em}
+#trainHomeCard .lv-eyebrow,#trainRoot .run-tag{font-size:13px;font-weight:700;color:#b8d9ff}
+#trainHomeCard .lv-muted{font-size:13px;color:#dae9ff}
+.run-summary,.run-context,.run-pair{display:flex;align-items:center;justify-content:space-between;gap:6px;font-variant-numeric:tabular-nums}
+.run-summary{font-size:15px;font-weight:700;margin:12px 0;padding:10px 0;border-block:1px solid #ffffff36}
+.run-context{font-size:13px}
+.run-context b{font-size:18px}
+#trainHomeCard:has(.run-context){padding:10px 15px}
+#trainHomeCard .run-context button{font-size:13px;background:#ffffff17;color:white;margin:0}
+#trainRoot .setup{padding:12px 15px 15px;border-radius:20px}
+#trainRoot .setup .lv-row-label{font-size:13px;font-weight:700;margin:9px 0 5px}
+#trainRoot .setup .lv-row-label:first-child{margin-top:0}
+#trainRoot .setup :is(.lv-chips,.lv-seg){margin:0;gap:5px}
+#trainRoot .setup button{font-size:16px;min-height:44px;border-radius:12px;padding:6px 2px}
+#trainRoot .setup button.on,#trainRoot .lv-bar [data-act=start]{background:#105be2;color:white;border-color:#105be2}
+#trainRoot .lv-bar [data-act=start]{height:54px;font-size:18px;border-radius:16px}
+#trainRoot .lv-live-head{padding:8px 2px}
+#lvFocus strong,.run-result strong{font-size:23px;line-height:1.4;margin:6px 0}
+#lvFocus .run-goal,.run-result .run-goal{color:#dfebff;font-size:15px}
+#lvFocus .run-why{font-size:13px;color:#c6daf7;margin-top:5px}
+#lvFocus .run-label{font-size:13px;color:#c6daf7;margin:12px 0 4px}
+.run-step{display:grid;grid-template-columns:56px minmax(0,1fr) 56px;gap:4px;background:#ffffff13;border-radius:16px;padding:4px;align-items:center}
+#lvFocus .run-step button{min-height:52px;margin:0;color:white;font-size:27px;padding:0;background:#ffffff19;touch-action:manipulation}
+#lvFocus .run-step button[data-act=number]{font:700 34px/1.15 system-ui;background:transparent;letter-spacing:-1px}
+#lvFocus [data-act=quickdone],#trainRoot [data-act=report]{width:100%;min-height:54px;margin:16px 0 0;background:#1661de;color:white;font-size:18px;border-radius:15px}
+#lvFocus [data-act=jump]{width:100%;margin:0;background:transparent;color:#dceaff;font-size:14px}
+#trainRoot #lvFocus{padding-bottom:6px}
+#trainRoot .run-result .run-tag{color:#94f5ce}
+.run-pair{margin:18px 0 10px;font-size:13px}
+.run-pair div{flex:1}
+.run-pair b{font:750 27px system-ui;display:block}
+#trainRoot .lv-stats{gap:6px}
+#trainRoot .lv-stats li{background:var(--bg);border-radius:10px;padding:8px;font-size:13px}
+#trainRoot .lv-cmp{padding-block:14px}
+@media(max-width:365px){#trainRoot .setup button{font-size:14px}.run-pair b{font-size:22px}#lvFocus .run-step button[data-act=number]{font-size:28px}}
+</style>
+</head>
 <body class="lv" data-record-focus="daily">
 <div id="updateNotice" class="updateNotice" role="status" aria-live="polite"><span>新しい版を利用できます</span><button type="button" onclick="location.reload()">更新する</button></div>
 
 <header class="app-header">
-  <div class="version-pill">v25.5 筋トレ専用AIコーチ</div>
+  <div class="version-pill">v25.6 筋トレ専用AIコーチ</div>
   <h1 id="appTitle">AI Diet</h1>
   <p id="appSubhead" class="subhead">自分の目標に合わせて記録・評価</p>
 </header>
@@ -847,7 +895,7 @@ if('serviceWorker' in navigator){
   }).catch(()=>{});
 }
 const $=id=>document.getElementById(id);
-const APP_VERSION='25.5';
+const APP_VERSION='25.6';
 const APP_PUBLIC_URL='https://sdash0620avela-dot.github.io/shin-diet/';
 const AI_CONSENT_VERSION='1';
 async function fetchWithTimeout(url,options={},timeoutMs=60000){
