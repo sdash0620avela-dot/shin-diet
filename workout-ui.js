@@ -322,10 +322,26 @@
       <div class="lv-row-label">疲労度</div><div class="lv-chips five">${[1, 2, 3, 4, 5].map(n => `<button type="button" class="${n === ui.fatigue ? 'on' : ''}" data-act="fatigue" data-v="${n}">${n}</button>`).join('')}</div>
       <div class="lv-row-label">痛み・体調（任意）</div><input id="lvPainInput" placeholder="例：右肩2/10、寝不足" value="${h(ui.pain)}"></div>`;
   }
+  function parkedHtml() {
+    const c = coach();
+    return (c.parked || []).filter(x => !c.finishedIds.includes(x.id)).map(x =>
+      `<button type="button" data-act="unpark" data-v="${h(x.id)}">${h(x.date)} ${h(E.PARTS[x.part])} ${fmtTime(x.startedAt)} を再開</button>`).join('');
+  }
+  function showNext(s) {
+    const box = $('lvFocus'); if (!box) return;
+    document.querySelectorAll('#trainRoot tr.lv-current').forEach(row => row.classList.remove('lv-current'));
+    const i = s.exercises.findIndex(e=>e.sets.some(x=>!x.done));
+    if (i < 0) { box.textContent='全セット完了。終了して結果を確認できます。'; return; }
+    const e=s.exercises[i], j=e.sets.findIndex(x=>!x.done), x=e.sets[j];
+    document.querySelector(`#trainRoot [data-ei="${i}"] tr[data-si="${j}"]`)?.classList.add('lv-current');
+    box.innerHTML=`今のセット　${h(e.name)} ・ ${x.type==='main'?'本':'準備'}${e.sets.slice(0,j+1).filter(y=>y.type===x.type).length}
+      <strong>${h(wLabel(x.weight,e.equip))}${x.weight!=null && e.equip!=='bodyweight'?' kg':''} × ${h(x.reps ?? '—')}回</strong>
+      ${x.why ? h(x.why)+'<br>' : ''}<button data-act="quickdone">✓ セット完了</button><button data-act="jump">重量・回数を変更</button>`;
+  }
   function renderHome() {
     const box = $('trainHomeCard'); if (!box || !E) return;
     const active = readActive();
-    if (active) { box.innerHTML = `<div class="lv-eyebrow">筋トレ実施中</div><div class="lv-title">${h(E.storeLabel(active.store))}・${h(E.PARTS[active.part] || '')}</div><div class="lv-muted">開始 ${fmtTime(active.startedAt)}｜下の表で完了チェックしてください</div>`; return; }
+    if (active) { box.innerHTML = `<div class="lv-eyebrow">筋トレ実施中</div><div class="lv-title">${h(E.storeLabel(active.store))}・${h(E.PARTS[active.part] || '')}</div><div class="lv-muted">開始 ${fmtTime(active.startedAt)}｜${h(active.date)}</div><button data-act="jump">続きから再開</button><button data-act="park">保留して今日の筋トレを作る</button>`; return; }
     if (!ui.plan) resolvePlan();
     const now = new Date(), dateText = `${now.getMonth() + 1}月${now.getDate()}日（${'日月火水木金土'[now.getDay()]}）`;
     if (!ui.part) { box.innerHTML = `<div class="lv-eyebrow">${dateText}</div><div class="lv-title">今日の部位を選択</div><div class="lv-muted">下の「部位」から今日の部位を押すと、その部位のメニューが出ます。</div>`; return; }
@@ -416,13 +432,17 @@
         <td><button type="button" class="lv-check" data-act="done" aria-pressed="${!!x.done}" ${live ? '' : 'disabled aria-disabled="true" title="開始後にチェックできます"'} aria-label="${label}を完了">${x.done ? '✓' : ''}</button></td></tr>
         ${live && e.showDetail ? `<tr class="lv-detail" data-si="${si}"><td></td><td><input type="number" inputmode="numeric" min="0" max="5" data-f="rir" value="${x.rir ?? ''}" placeholder="RIR"></td><td colspan="2"><input data-f="memo" value="${h(x.memo || '')}" placeholder="痛み・メモ"></td></tr>` : ''}`; }).join('')}
       </tbody></table>
-      ${ui.editMode ? `<div class="lv-mini-actions"><button type="button" data-act="addwarm">＋準備</button><button type="button" data-act="addmain">＋本セット</button><button type="button" data-act="delset">−最後のセット</button>${live ? `<button type="button" data-act="detail">${e.showDetail ? 'RIR・メモを閉じる' : 'RIR・メモ'}</button>` : ''}</div>
+      ${!ui.editMode ? `<button class="lv-mini" data-act="addmain">＋ セット追加</button>` : ""}${ui.editMode ? `<div class="lv-mini-actions"><button type="button" data-act="addwarm">＋準備</button><button type="button" data-act="addmain">＋本セット</button><button type="button" data-act="delset">−最後のセット</button>${live ? `<button type="button" data-act="detail">${e.showDetail ? 'RIR・メモを閉じる' : 'RIR・メモ'}</button>` : ''}</div>
       <div class="lv-mini-actions"><button type="button" data-act="up">↑ 上へ</button><button type="button" data-act="down">↓ 下へ</button><button type="button" data-act="lr">${e.lr ? '左右別：オン' : '左右別'}</button><button type="button" data-act="rename">種目を変更</button><button type="button" data-act="delex">削除</button></div>` : ''}
     </section>`;
   }
   function renderTrain() {
     const root = $('trainRoot'); if (!root) return;
     const active = readActive();
+    if (!active && $('trainHomeCard')) {
+      $('lvParked')?.remove();
+      $('trainHomeCard').insertAdjacentHTML('beforeend', '<div id="lvParked">'+parkedHtml()+'</div>');
+    }
     clearInterval(tick);
     if (!active && ui.result) { root.innerHTML = resultHtml(ui.result); return; }
     if (!active && !ui.plan) resolvePlan();
@@ -440,13 +460,13 @@
           ${(p.notes || []).length || (p.fixes || []).length ? `<details class="lv-note"><summary>メニュー作成の補足</summary>${[...(p.notes || []), ...(p.fixes || [])].map(n => `<div>${h(n)}</div>`).join('')}</details>` : ''}
           <p class="lv-muted small">開始前に重量・回数を直せます。完了チェックは開始後に使えます。</p></div>`;
     const suggest = active ? '' : suggestHtml(p);
-    const editBtn = `<div class="lv-edit-toggle"><button type="button" class="lv-mini" data-act="editmode" aria-pressed="${!!ui.editMode}">${ui.editMode ? '編集を終える' : '編集（並べ替え・削除・セット追加）'}</button></div>`;
-    root.innerHTML = `${head}${suggest}${editBtn}
+    const editBtn = `<div class="lv-edit-toggle"><button class="lv-mini" data-act="quickadd">＋ 種目追加</button><button type="button" class="lv-mini" data-act="editmode" aria-pressed="${!!ui.editMode}">${ui.editMode ? '編集を終える' : '編集（並べ替え・削除・セット追加）'}</button></div>`;
+    root.innerHTML = `${head}${active ? '<div class="lv-focus" id="lvFocus"></div>' : ''}${suggest}${editBtn}
       ${p.exercises.map((e, ei) => exerciseCard(e, ei, !!active)).join('')}
       ${ui.editMode ? `<div class="lv-card">${addExerciseHtml(p.part)}</div>` : ''}
       ${active && ui.finishing ? finishHtml(active) : ''}
       <div class="lv-bar">${active ? `<div id="lvRest" class="lv-rest"></div><button type="button" class="lv-primary ${ui.finishing ? 'sub' : ''}" data-act="finish">${ui.finishing ? '入力に戻る' : '終了する'}</button>` : `<div class="lv-bar-status small" data-lv-status role="status" aria-live="polite">${statusText()}</div><button type="button" class="lv-primary" data-act="start">この内容で筋トレを開始</button>`}</div>`;
-    if (active) { tick = setInterval(() => { renderElapsed(active); renderRest(); }, 1000); renderElapsed(active); renderRest(); renderSaveState(active); }
+    if (active) { showNext(active); tick = setInterval(() => { renderElapsed(active); renderRest(); }, 1000); renderElapsed(active); renderRest(); renderSaveState(active); }
   }
   function finishHtml(s) {
     const incomplete = s.exercises.reduce((a, e) => a + e.sets.filter(x => !x.done).length, 0);
@@ -458,9 +478,10 @@
       <button type="button" class="lv-primary" data-act="save">${incomplete ? '未完了を含めずに終了・保存' : '保存して終了'}</button>
       <button type="button" class="lv-danger" data-act="discard">記録せずに破棄</button></div>`;
   }
-  function renderElapsed(s) { const el = $('lvElapsed'); if (el) el.textContent = `${Math.floor((Date.now() - Date.parse(s.startedAt)) / 60000)}分`; }
+  function renderElapsed(s) { const el = $('lvElapsed'); if (el) el.textContent = `${Math.floor((Math.max(0,Date.now() - Date.parse(s.startedAt) - (s.pausedMs || 0))) / 60000)}分`; }
   function renderProgress(s) {
     const done = s.exercises.reduce((a, e) => a + e.sets.filter(x => x.done).length, 0), total = s.exercises.reduce((a, e) => a + e.sets.length, 0);
+    showNext(s);
     if ($('lvCount')) $('lvCount').textContent = `${done}/${total}`;
     if ($('lvBar')) $('lvBar').style.width = `${total ? Math.round(done / total * 100) : 0}%`;
   }
@@ -479,6 +500,7 @@
     const plan = coach().plans[planKey(s.store, s.part)];
     const targets = r.nextTargets && r.nextTargets.length ? r.nextTargets.map(t => `<tr><td>${h(t.exercise)}</td><td>${h(t.target)}</td></tr>`).join('') : plan ? plan.exercises.map(e => `<tr><td>${h(e.name)}</td><td>${h(e.sets.filter(x => x.type === 'main').map(x => `${wLabel(x.weight, e.equip)}×${x.reps}`).join('、'))}</td></tr>`).join('') : '';
     return `<div class="lv-card"><div class="lv-eyebrow">保存しました</div><h3>${md(s.date)} ${h(E.storeLabel(s.store))}・${h(E.PARTS[s.part] || '')}トレ</h3>
+      <div class="lv-focus">${fmtTime(s.startedAt)} 〜 ${fmtTime(s.finishedAt)}<strong>${m.minutes}分　${k ? '推定 '+k.extra+' kcal' : '消費未算出'}</strong><button data-act="report">減量管理用にコピー</button></div>
       <ul class="lv-stats"><li>トレーニング時間：<b>${m.minutes}分</b></li><li>総セット数：<b>${m.totalSets}セット</b></li><li>準備セット：<b>${m.warmupSets}セット</b></li><li>本セット：<b>${m.mainSets}セット</b></li>
       <li>総レップ数：<b>${m.totalReps}回</b></li><li>本セット：<b>${m.mainReps}回</b></li><li>疲労度：<b>${m.fatigue ? m.fatigue + '/5' : '未申告'}</b></li><li>痛み：<b>${h(m.pain || '未申告')}</b></li>
       <li>推定活動消費：<b>${k ? `約${k.extra}kcal` : '体重が未登録のため計算できません'}</b></li></ul>
@@ -557,7 +579,8 @@
     const registered = Seed.CONFIRMED_SESSIONS.every(c => recs().some(r => (r.workoutSessions || []).some(x => x.id === c.id)));
     const exNames = [...new Set(Object.values(a.byKey).filter(s => s.exposures.some(x => x.top)).map(s => s.key))];
     if (!ui.graphEx && exNames.length) ui.graphEx = exNames[0];
-    root.innerHTML = `${!registered ? `<div class="lv-card"><b>ChatGPTで確定した実績（11/17 脚・11/24 胸・11/25 背中・11/26 肩）</b><p class="lv-muted small">まだ登録されていません。重複しないように登録します（登録前に端末内へバックアップを作成）。</p><button type="button" class="lv-primary" data-act="seed">確定実績を登録する</button></div>` : ''}
+    const recent=a.sessions.filter(s=>Date.parse(s.date)<=now && Date.parse(s.date)>now-7*86400000);
+    root.innerHTML = `<div class="lv-focus">直近7日間・全店舗<strong>${recent.length}回　${recent.reduce((sum,s)=>sum+s.exercises.reduce((n,e)=>n+e.sets.filter(x=>x.type==='main').length,0),0)} 本セット</strong></div>${!registered ? `<div class="lv-card"><b>ChatGPTで確定した実績（11/17 脚・11/24 胸・11/25 背中・11/26 肩）</b><p class="lv-muted small">まだ登録されていません。重複しないように登録します（登録前に端末内へバックアップを作成）。</p><button type="button" class="lv-primary" data-act="seed">確定実績を登録する</button></div>` : ''}
       <div class="lv-card"><div class="lv-filters">
         <select data-hf="store"><option value="">全店舗</option>${Object.values(E.STORES).map(s => `<option value="${s.id}" ${f.store === s.id ? 'selected' : ''}>${s.label}</option>`).join('')}</select>
         <select data-hf="part"><option value="">全部位</option>${Object.entries(E.PARTS).map(([k, v]) => `<option value="${k}" ${f.part === k ? 'selected' : ''}>${v}</option>`).join('')}</select>
@@ -652,7 +675,7 @@
     root.innerHTML = `<div class="lv-card"><div class="lv-eyebrow">AIコーチ</div><p class="lv-muted small">${active ? `実施中：${h(E.storeLabel(active.store))}・${h(E.PARTS[active.part] || '')}。変更は残りの種目にだけ反映し、完了済みのセットは変えません。` : '今日の予定・体調・器具の状況・種目の感想を、そのまま伝えてください。'}</p>
       <div class="lv-quick">${['今日、塩田', '今日、本店', '今日は肩が少し痛い', 'ケーブルが空いてない', 'これよりインクラインの方が効く', '今日は45分しかない', '前回より伸びてる？'].map(q => `<button type="button" data-act="quick" data-v="${h(q)}">${h(q)}</button>`).join('')}</div>
       <div id="lvChatLog" class="lv-chat" aria-live="polite">${ui.chat.slice(-12).map(m => `<div class="lv-msg ${m.who}">${h(m.text)}</div>`).join('')}${ui.thinking ? `<div class="lv-msg coach thinking" id="lvThinking"><span class="lv-spin" aria-hidden="true"></span>AIコーチが考えています… ${Math.round((Date.now() - ui.thinking) / 1000)}秒（受け取りました：「${h(ui.thinkingText)}」）</div>` : ''}</div>
-      ${ui.proposal ? `<div class="lv-proposal"><b>変更案（${ui.proposal.target === 'current' ? '実施中のメニュー' : '次回のメニュー'}）</b><div class="small">${h(ui.proposal.summary || '')}</div><ol class="lv-preview small">${ui.proposal.exercises.map(e => `<li>${h(e.name)}：${h(E.formatSets(e.sets))}</li>`).join('')}</ol><div class="lv-add-row"><button type="button" class="lv-primary" data-act="applyprop">反映する</button><button type="button" class="sub" data-act="dropprop">やめる</button></div></div>` : ''}
+      ${ui.proposal ? `<div class="lv-proposal"><b>未反映・変更案（${ui.proposal.target === 'current' ? '実施中のメニュー' : '次回のメニュー'}）</b><div class="small">${h(ui.proposal.summary || '')}</div><ol class="lv-preview small">${ui.proposal.exercises.map(e => `<li>${h(e.name)}：${h(E.formatSets(e.sets))}</li>`).join('')}</ol><div class="lv-add-row"><button type="button" class="lv-primary" data-act="applyprop">反映する</button><button type="button" class="sub" data-act="dropprop">やめる</button></div></div>` : ''}
       <textarea id="lvChatInput" maxlength="12000" placeholder="例：今日は肩が少し痛い／ケーブルが空いてない／これよりインクラインの方が効く"></textarea>
       <div class="lv-send-row"><button type="button" class="lv-voice" data-act="voice" id="lvVoice" aria-label="声で伝える">🎤 声で伝える</button><button type="button" class="lv-primary" data-act="send" id="lvSend">送信</button></div>
       <div class="small lv-muted" id="lvVoiceState" role="status" aria-live="polite"></div></div>`;
@@ -785,7 +808,7 @@
     const root = $('trainSettingsRoot'); if (!root) return;
     const c = coach(), p = c.profile, eq = E.STORE_EQUIPMENT;
     const aspects = { effect: '効き方', pain: '痛み', preference: '好み', equipment: '設備', priority: '優先度' };
-    root.innerHTML = `<div class="lv-card"><h3>本人のプロフィール</h3><p class="lv-muted small">AIコーチが毎回参照します。訂正すると次のメニューから反映します。</p>
+    root.innerHTML = `<div class="lv-card"><button class="lv-mini" data-act="exportwork">バックアップを書き出す</button><details><summary>主力種目を選ぶ</summary><p>時間調整の際に優先して残します。</p>${Object.entries(E.PARTS).map(([k,label])=>`<details><summary>${h(label)}</summary>${E.CATALOG.filter(e=>e.part===k).map(e=>`<label class="lv-core"><input type="checkbox" data-core="${k}" value="${h(e.name)}" ${(c.prefs.coreByPart?.[k] ?? (k==='legs'?['スクワット','レッグプレス','レッグエクステンション']:[])).includes(e.name)?'checked':''}>${h(e.name)}</label>`).join('')}</details>`).join('')}</details></div><div class="lv-card"><h3>本人のプロフィール</h3><p class="lv-muted small">AIコーチが毎回参照します。訂正すると次のメニューから反映します。</p>
       <div class="lv-grid2"><label>年齢<input data-pf="age" type="number" inputmode="numeric" value="${p.age ?? ''}"></label><label>身長cm<input data-pf="heightCm" type="number" inputmode="decimal" value="${p.heightCm ?? ''}"></label>
       <label>減量開始時体重kg<input data-pf="startWeight" type="number" inputmode="decimal" value="${p.startWeight ?? ''}"></label><label>最終目標体重kg<input data-pf="goalWeight" type="number" inputmode="decimal" value="${p.goalWeight ?? ''}"></label>
       <label>通常の時間（分）<input data-pf="minutes" value="${h((p.minutes || []).join('〜'))}"></label><label>基本の総セット数<input data-pf="setsTarget" value="${h((p.setsTarget || []).join('〜'))}"></label></div>
@@ -830,6 +853,32 @@
     const ei = exEl ? +exEl.dataset.ei : -1, si = setEl ? +setEl.dataset.si : -1;
     const replan = () => { ui.plan = null; ui.result = null; resolvePlan(); renderAll(); };
     switch (act) {
+      case 'exportwork': exportData(); break;
+      case 'park': {
+        const s=readActive(); if (!s) break;
+        s.pausedAt=Date.now();
+        writeCoach(c=>{ c.parked=[...(c.parked||[]).filter(x=>x.id!==s.id),s]; });
+        clearActive(); localStorage.removeItem(restKey());
+        ui.finishing=false; ui.editMode=false; ui.part=''; ui.plan=null; ui.pain=''; ui.fatigue=null;
+        writeCoach(c=>{c.today=null;}); renderAll(false); window.scrollTo(0,0); break;
+      }
+      case 'unpark': {
+        const c=coach(), s=c.parked?.find(x=>x.id===v);
+        if (!s || readActive() || c.finishedIds.includes(v)) break;
+        if (s.pausedAt) s.pausedMs=(s.pausedMs||0)+Math.max(0,Date.now()-s.pausedAt);
+        delete s.pausedAt;
+        saveActive(s,true);
+        writeCoach(d=>{ d.parked=d.parked.filter(x=>x.id!==v); d.activeClearedAt=''; });
+        ui.editMode=false; ui.finishing=false; ui.result=null; renderAll(false); window.scrollTo(0,0); break;
+      }
+      case 'quickdone': document.querySelector('#trainRoot tr.lv-current .lv-check')?.click(); break;
+      case 'jump': (document.querySelector('#trainRoot tr.lv-current') || $('lvFocus'))?.scrollIntoView({block:'center'}); break;
+      case 'quickadd': ui.editMode=true; renderAll(false); $('lvAddSel')?.scrollIntoView({block:'center'}); break;
+      case 'report': {
+        const s=ui.result.session,m=s.summary;
+        const report=[s.date,E.storeLabel(s.store),E.PARTS[s.part]+'トレ',fmtTime(s.startedAt)+'〜'+fmtTime(s.finishedAt),m.minutes+'分',m.totalSets+'セット（準備'+m.warmupSets+'・本'+m.mainSets+'）',m.totalReps+'回',m.calories?'推定活動消費 '+m.calories.extra+' kcal':'活動消費未算出'].join('　');
+        (async()=>{try{await navigator.clipboard.writeText(report);toast('減量管理用にコピーしました');}catch{window.prompt('記録をコピー',report);}})(); break;
+      }
       case 'store': ui.store = v; if (ui.part) writeCoach(c => { c.today = { date: today(), part: ui.part, store: v }; }); replan(); if (ui.plan) toast(`${E.storeLabel(v)}・${E.PARTS[ui.part]}のメニューに切り替えました`); break;
       case 'part': ui.part = v; writeCoach(c => { c.today = { date: today(), part: v, store: ui.store || c.lastStore || 'honten' }; }); replan(); break;
       case 'minutes': ui.minutes = +v; replan(); break;
@@ -922,6 +971,11 @@
   }
   function onInput(ev) {
     const t = ev.target;
+    if (t.dataset.core) {
+      const k=t.dataset.core, names=Array.from(document.querySelectorAll('[data-core="'+k+'"]:checked'),x=>x.value);
+      writeCoach(c=>{ c.prefs.coreByPart={...c.prefs.coreByPart,[k]:names}; });
+      toast('主力種目を保存しました。次の作成から優先します'); return;
+    }
     if (t.id === 'lvPainInput') { ui.pain = t.value; return; }
     if (t.dataset && t.dataset.hf) { ui.hist[t.dataset.hf] = t.value; renderHistory(); const q = $('lvHistQ'); if (t.id === 'lvHistQ' && q) { q.focus(); q.setSelectionRange(q.value.length, q.value.length); } return; }
     if (t.id === 'lvGraphEx') { ui.graphEx = t.value; renderHistory(); return; }

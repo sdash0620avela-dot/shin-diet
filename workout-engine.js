@@ -297,7 +297,7 @@
           id: s.id, date: r.date, store: storeOf(s.store), part: s.part || '', source: 'session', startedAt: s.startedAt, finishedAt: s.finishedAt,
           rating: s.feedback && s.feedback.overall || '', fatigue: num(s.fatigue ?? r.fatigue),
           pain: parsePain(`${s.pain || ''} ${s.feedback && s.feedback.pain || ''} ${s.feedback && s.feedback.note || ''}`), painText: s.pain || (s.feedback && s.feedback.pain) || '',
-          minutes: s.finishedAt && s.startedAt ? Math.round((Date.parse(s.finishedAt) - Date.parse(s.startedAt)) / 60000) : null,
+          minutes: s.finishedAt && s.startedAt ? Math.round((Date.parse(s.finishedAt) - Date.parse(s.startedAt) - (s.pausedMs || 0)) / 60000) : null,
           exercises: (s.exercises || []).map(e => ({
             name: canonicalName(e.name), rawName: e.name, equip: e.equip || equipOf(e.name), rating: e.rating || '',
             sets: (e.sets || []).filter(x => x && x.done).map(x => ({ type: x.type === 'warmup' ? 'warmup' : 'main', weight: num(x.weight), reps: firstInt(x.reps), rir: num(x.rir) })).filter(x => x.reps)
@@ -416,7 +416,7 @@
     const list = v => Array.isArray(v) ? v.map(x => String(x).trim()).filter(Boolean) : [];
     const stores = {};
     Object.keys(STORES).forEach(id => { const s = p.stores && p.stores[id] || {}; stores[id] = { missing: list(s.missing).map(canonicalName), available: list(s.available).map(canonicalName) }; });
-    return { plateStep: [2.5, 5, 10, 20].includes(num(p.plateStep)) ? num(p.plateStep) : 10, unknownStoreAs: STORES[p.unknownStoreAs] ? p.unknownStoreAs : '', avoid: list(p.avoid).map(canonicalName), prefer: list(p.prefer).map(canonicalName), notes: list(p.notes), split: list(p.split).filter(x => PARTS[x]), stores, defaultMinutes: num(p.defaultMinutes), level: '' };
+    return { coreByPart: Object.fromEntries(Object.keys(PARTS).filter(k => Array.isArray(p.coreByPart?.[k])).map(k=>[k,p.coreByPart[k].filter(n=>typeof n==="string").map(canonicalName)])), plateStep: [2.5, 5, 10, 20].includes(num(p.plateStep)) ? num(p.plateStep) : 10, unknownStoreAs: STORES[p.unknownStoreAs] ? p.unknownStoreAs : '', avoid: list(p.avoid).map(canonicalName), prefer: list(p.prefer).map(canonicalName), notes: list(p.notes), split: list(p.split).filter(x => PARTS[x]), stores, defaultMinutes: num(p.defaultMinutes), level: '' };
   }
   function profileNormalized(profile) { return { ...DEFAULT_PROFILE, ...(profile && typeof profile === 'object' ? profile : {}) }; }
   function ratingsNormalized(ratings) { return Array.isArray(ratings) ? ratings.filter(r => r && r.exercise && r.aspect) : DEFAULT_RATINGS.slice(); }
@@ -441,7 +441,7 @@
   function restFor(store, name) { const r = REST[store] || REST.honten; return kindOf(name) === 'compound' ? r.compound : r.isolation; }
   const PLATE_EQUIP = new Set(['plate', 'barbell', 'smith', 'ez']);
   const CONFIG = { plateStep: 10 };
-  function setConfig(prefs) { const v = num(prefs && prefs.plateStep); CONFIG.plateStep = [2.5, 5, 10, 20].includes(v) ? v : 10; return { ...CONFIG }; }
+  function setConfig(prefs) { const v = num(prefs && prefs.plateStep); CONFIG.coreByPart = prefs?.coreByPart || {}; CONFIG.plateStep = [2.5, 5, 10, 20].includes(v) ? v : 10; return { ...CONFIG }; }
   // プレート系の重量を刻みに合わせる（基準の重量から刻みの倍数だけ動かす。端数は下へ）
   function snapPlate(name, weight, base) {
     const w = num(weight); if (!(w > 0) || !PLATE_EQUIP.has(equipOf(name))) return w;
@@ -804,11 +804,11 @@
     return ses.filter(s => s.exercises.some(e => e.sets.length && variantKey(e.name) === k)).length;
   }
   function exPriority(analysis, part, name, ratings) {
-    const n = canonicalName(name), core = (CORE[part] || []).includes(variantKey(n)) || (CORE[part] || []).includes(n);
+    const n = canonicalName(name), core = ((CONFIG.coreByPart?.[part] ?? CORE[part]) || []).includes(variantKey(n)) || ((CONFIG.coreByPart?.[part] ?? CORE[part]) || []).includes(n);
     const good = (ratingFor(n, ratings || [], 'effect') || {}).value === 'good', high = /high|must/.test((ratingFor(n, ratings || [], 'priority') || {}).value || '');
     return (core ? 100 : 0) + (high ? 50 : 0) + (good ? 10 : 0) + partFrequency(analysis, part, n) * 3;
   }
-  function isCore(part, name) { return (CORE[part] || []).includes(variantKey(name)) || (CORE[part] || []).includes(canonicalName(name)); }
+  function isCore(part, name) { return ((CONFIG.coreByPart?.[part] ?? CORE[part]) || []).includes(variantKey(name)) || ((CONFIG.coreByPart?.[part] ?? CORE[part]) || []).includes(canonicalName(name)); }
   // 本人が続けている種目か（この部位で2回以上、または「よく効く」「優先」評価）
   function userKnows(analysis, part, name, ratings) {
     return partFrequency(analysis, part, name) >= 2 || (ratingFor(name, ratings || [], 'effect') || {}).value === 'good' || /high|must/.test((ratingFor(name, ratings || [], 'priority') || {}).value || '');
@@ -909,7 +909,7 @@
     }
     // ④ 最後の手段：主力種目（優先度の高い順）に本セットを1つだけ追加（過去の最大を1つ超える）
     if (!plan.edited && budget - secs > 5 * 60) {
-      const top = [...exercises].sort((a, b) => exPriority(analysis, part, b.name, ratings) - exPriority(analysis, part, a.name, ratings)).filter((e, i, arr) => CORE[part] ? isCore(part, e.name) : i < 2); // 主力種目（脚：スクワット・レッグプレス・レッグエクステンション）。主力が決まっていない部位は優先度の上位2種目
+      const top = [...exercises].sort((a, b) => exPriority(analysis, part, b.name, ratings) - exPriority(analysis, part, a.name, ratings)).filter((e, i, arr) => (CONFIG.coreByPart?.[part] ?? CORE[part]) ? isCore(part, e.name) : i < 2); // 主力種目（脚：スクワット・レッグプレス・レッグエクステンション）。主力が決まっていない部位は優先度の上位2種目
       for (let round = 0; round < 2 && budget - secs > 5 * 60; round++) for (const e of top) { // 主力は最大2セットまで
         if (budget - secs <= 5 * 60) break;
         const mains = e.sets.filter(x => x.type === 'main'); if (!mains.length) continue;
@@ -1205,7 +1205,7 @@
     const done = session.exercises.map(e => ({ e, sets: e.sets.filter(s => s.done) })).filter(x => x.sets.length);
     const all = done.flatMap(x => x.sets), warm = all.filter(s => s.type === 'warmup'), main = all.filter(s => s.type !== 'warmup');
     const reps = s => firstInt(s.reps) || 0;
-    const minutes = session.finishedAt && session.startedAt ? Math.max(1, Math.round((Date.parse(session.finishedAt) - Date.parse(session.startedAt)) / 60000)) : null;
+    const minutes = session.finishedAt && session.startedAt ? Math.max(1, Math.round((Date.parse(session.finishedAt) - Date.parse(session.startedAt) - (session.pausedMs || 0)) / 60000)) : null;
     const planned = session.exercises.reduce((a, e) => a + e.sets.length, 0);
     const restAvg = done.length ? Math.round(done.reduce((a, x) => a + (x.e.restSec || 90), 0) / done.length) : null;
     return {
@@ -1284,7 +1284,7 @@
   // 日別記録の既存項目（旧形式）にも要約を書く（旧画面・ホーム集計との互換）
   function sessionRecordFields(session) {
     const done = session.exercises.map(e => ({ e, sets: e.sets.filter(s => s.done) })).filter(x => x.sets.length);
-    const minutes = session.finishedAt && session.startedAt ? Math.max(1, Math.round((Date.parse(session.finishedAt) - Date.parse(session.startedAt)) / 60000)) : null; // 時間不明は不明のまま
+    const minutes = session.finishedAt && session.startedAt ? Math.max(1, Math.round((Date.parse(session.finishedAt) - Date.parse(session.startedAt) - (session.pausedMs || 0)) / 60000)) : null; // 時間不明は不明のまま
     const planned = session.exercises.reduce((a, e) => a + e.sets.length, 0), completed = done.reduce((a, x) => a + x.sets.length, 0);
     const workoutExercises = done.map(({ e, sets }) => {
       const mains = sets.filter(s => s.type !== 'warmup'), pool = mains.length ? mains : sets;

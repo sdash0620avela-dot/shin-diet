@@ -100,6 +100,29 @@ const activeSession = page => ls(page, K.active);
 /* ================= シナリオ ================= */
 const seeded = seedCloud();
 {
+  const {context,page}=await newDevice();
+  await page.goto(BASE); await ready(page);
+  await page.click('#trainRoot [data-act="part"][data-v="chest"]');
+  await page.click('#trainRoot [data-act="start"]');
+  await page.click('[data-act="quickdone"]');
+  const first=await activeSession(page);
+  check('今のセットを完了',first.exercises[0].sets[0].done);
+  await page.click('[data-act="park"]');
+  await page.click('#trainRoot [data-act="part"][data-v="arms"]');
+  await page.waitForTimeout(1600);
+  await page.click('#trainRoot [data-act="start"]');
+  check('保留中に別部位を開始',(await activeSession(page)).id!==first.id);
+  await page.click('[data-act="park"]');
+  await page.reload(); await ready(page);
+  await page.click('[data-act="unpark"][data-v="'+first.id+'"]',{timeout:5000});
+  const restored=await activeSession(page);
+  check('再起動後に開始時刻・完了・保留時間を復元',restored.startedAt===first.startedAt && restored.exercises[0].sets[0].done && restored.pausedMs>0);
+  await page.click('[data-act="quickadd"]');
+  check('種目追加へ直接移動',await page.locator('#lvAddSel').isVisible());
+  await context.close();
+}
+cloud.diet_records.clear(); cloud.diet_profiles.clear(); ai.calls.length=0; seedCloud();
+{
   const { context, page } = await newDevice();
   const t0 = Date.now(); await page.goto(BASE); await ready(page);
   const homeFirst = await page.locator('#home').innerText();
