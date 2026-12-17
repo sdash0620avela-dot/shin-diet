@@ -144,7 +144,7 @@ const seeded = seedCloud();
   await page.click('#trainRoot [data-act="store"][data-v="shioda"]'); await page.click('#trainRoot [data-act="part"][data-v="legs"]');
   const byTime = [];
   for (const m of [45, 60, 75, 90]) { await page.click(`#trainRoot [data-act="minutes"][data-v="${m}"]`); const pl = await page.evaluate(() => WorkoutUI._ui.plan); byTime.push([pl.exercises.length, Math.max(...pl.exercises.map(e => e.sets.filter(s => s.type === 'main').length)), pl.estMinutes]); }
-  check('予定時間を変えても1種目のセット数は増やさず、やったことのない種目は足さない（45/60/75/90分）', byTime.every((x, i) => i === 0 || x[0] >= byTime[i - 1][0]) && byTime.every(x => x[1] <= Math.max(3, byTime[0][1])) && !(await page.evaluate(() => WorkoutUI._ui.plan.exercises.some(e => ['スクワット', 'ブルガリアンスクワット', 'ランジ'].includes(e.name)))) && /予定より約\d+分短い|予定\d+分/.test(await page.locator('#lvPlanSummary').innerText()), byTime.map(x => `${x[0]}種目・最大${x[1]}セット・約${x[2]}分`).join(' / '));
+  check('予定時間を変えても、1種目のセット数は過去の最大＋2（主力のみ）まで・やったことのない種目は足さない（45/60/75/90分）', byTime.every((x, i) => i === 0 || x[0] >= byTime[i - 1][0]) && byTime.every(x => x[1] <= 5) && !(await page.evaluate(() => WorkoutUI._ui.plan.exercises.some(e => ['スクワット', 'ブルガリアンスクワット', 'ランジ'].includes(e.name)))) && /予定より約\d+分短い|予定\d+分/.test(await page.locator('#lvPlanSummary').innerText()), byTime.map(x => `${x[0]}種目・最大${x[1]}セット・約${x[2]}分`).join(' / '));
   // 編集モードで削除した種目が、同期・再描画・再読み込みで戻ってこない
   await page.click('#trainRoot [data-act="minutes"][data-v="90"]');
   await page.click('#trainRoot [data-act="editmode"]');
@@ -185,7 +185,7 @@ const seeded = seedCloud();
     let history = true;
     if (store === 'shioda' && part === 'shoulders') history = plan.exercises.find(e => e.name === 'マシンショルダープレス').sets.map(s => s.weight).join() === '20,40,50,42.5'; // 40×12（上限到達）→42.5
     if (store === 'honten' && part === 'chest') history = plan.exercises.find(e => e.name === 'チェストプレス').sets.filter(s => s.type === 'main').map(s => s.weight).join() === '82,82,89,61';
-    if (store === 'shioda' && part === 'legs') { const lp = plan.exercises.find(e => e.name === 'レッグプレス'); history = /基準：11\/17/.test(lp.reason) && lp.sets.filter(s => s.type === 'main').map(s => s.weight).join() === '180,170,160' && lp.sets.filter(s => s.type === 'warmup').length === 2 && !plan.exercises.some(e => e.isNew && ['レッグプレス', 'レッグカール', 'レッグエクステンション', 'アブダクション'].includes(e.name)); }
+    if (store === 'shioda' && part === 'legs') { const lp = plan.exercises.find(e => e.name === 'レッグプレス'); history = /基準：11\/17/.test(lp.reason) && lp.sets.filter(s => s.type === 'main').slice(0, 3).map(s => s.weight).join() === '180,170,160' && lp.sets.filter(s => s.type === 'warmup').length === 2 && !plan.exercises.some(e => e.isNew && ['レッグプレス', 'レッグカール', 'レッグエクステンション', 'アブダクション'].includes(e.name)); }
     if (store === 'shioda' && part === 'back') history = names.includes('ケーブルプルオーバー') && plan.exercises.find(e => e.name === 'シーテッドロー').sets[0].type === 'warmup';
     check(`生成 ${store}/${part}：設備・除外・準備/本・時間・実績反映`, okEquip && hasMain && fitsTime && history, `${plan.summary}・${ms}ms`);
   }

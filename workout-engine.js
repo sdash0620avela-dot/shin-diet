@@ -877,6 +877,46 @@
         exercises.push(ex); secs = estimateSeconds(exercises); inPlan.add(n);
       }
     }
+    // まだ予定時間に足りない時（12/17本人指示：75分を選んだら75分に近づける）
+    // ② メニューにある種目の本セットを、その種目で過去に実施した最大セット数まで戻す（主力・よくやる種目から）
+    if (!plan.edited && budget - secs > 4 * 60) {
+      const byHigh = [...exercises].sort((a, b) => exPriority(analysis, part, b.name, ratings) - exPriority(analysis, part, a.name, ratings));
+      for (let round = 0; round < 3 && budget - secs > 4 * 60; round++) {
+        for (const e of byHigh) {
+          if (budget - secs <= 4 * 60) break;
+          const st = latestFor(analysis, store, e.name).stat; if (!st) continue;
+          const maxMain = Math.max(0, ...st.exposures.map(x => x.main.length)), mains = e.sets.filter(x => x.type === 'main');
+          if (!mains.length || mains.length >= maxMain) continue;
+          const lastMain = mains[mains.length - 1], add = { type: 'main', weight: lastMain.weight, reps: lastMain.reps };
+          if (secs + 40 + (e.restSec || 90) > budget + 2 * 60) continue;
+          e.sets.push(add); secs = estimateSeconds(exercises);
+          e.reason = `${e.reason || ''}${/本セットを追加/.test(e.reason || '') ? '' : ` 予定${minutes}分に合わせて本セットを追加（この種目は過去に最大${maxMain}セット実施）。`}`.trim();
+        }
+      }
+    }
+    // ③ それでも足りない時は、この部位で1回実施した種目（除外・低評価は除く）
+    if (!plan.edited && budget - secs > 5 * 60) {
+      const inPlan2 = new Set(exercises.map(e => variantKey(e.name)));
+      const once = [...analysis.sessions].reverse().filter(x => x.part === part).flatMap(x => x.exercises.filter(e => e.sets.length).map(e => canonicalName(e.name)))
+        .filter((n, i, a) => a.indexOf(n) === i && !inPlan2.has(variantKey(n)) && !removed.has(n) && partFrequency(analysis, part, n) === 1 && !exerciseExcluded(n, ctx) && painHit(n, c.pain || {}) < 6 && (ratingFor(n, ratings, 'effect') || {}).value !== 'low' && !/low|exclude/.test((ratingFor(n, ratings, 'priority') || {}).value || ''));
+      for (const n of once) {
+        if (budget - secs <= 5 * 60) break;
+        const ex = newExercise(analysis, store, n, '', { fatigue: c.fatigue });
+        if (secs + estimateSeconds([ex]) > budget + 3 * 60) continue;
+        ex.reason = `予定${minutes}分に余裕があるため追加：この部位で最近1回実施した種目。${ex.lastDate ? `基準：${ex.lastDate.slice(5).replace('-', '/')}の${ex.last}。` : ''}外したい時は「編集」で削除できます（削除した種目は自動で戻しません）。`;
+        exercises.push(ex); secs = estimateSeconds(exercises); inPlan2.add(variantKey(n));
+      }
+    }
+    // ④ 最後の手段：主力種目（優先度の高い順）に本セットを1つだけ追加（過去の最大を1つ超える）
+    if (!plan.edited && budget - secs > 5 * 60) {
+      const top = [...exercises].sort((a, b) => exPriority(analysis, part, b.name, ratings) - exPriority(analysis, part, a.name, ratings)).filter((e, i, arr) => CORE[part] ? isCore(part, e.name) : i < 2); // 主力種目（脚：スクワット・レッグプレス・レッグエクステンション）。主力が決まっていない部位は優先度の上位2種目
+      for (let round = 0; round < 2 && budget - secs > 5 * 60; round++) for (const e of top) { // 主力は最大2セットまで
+        if (budget - secs <= 5 * 60) break;
+        const mains = e.sets.filter(x => x.type === 'main'); if (!mains.length) continue;
+        const lastMain = mains[mains.length - 1]; e.sets.push({ type: 'main', weight: lastMain.weight, reps: lastMain.reps }); secs = estimateSeconds(exercises);
+        if (!/主力種目に本セットを追加/.test(e.reason || '')) e.reason = `${e.reason || ''} 予定${minutes}分に合わせて主力種目に本セットを追加（この部位で続けている種目が他にないため）。`.trim();
+      }
+    }
     const ordered = orderForFlow(exercises, store, c.prefs);
     const total = ordered.reduce((a, e) => a + e.sets.length, 0), main = ordered.reduce((a, e) => a + e.sets.filter(x => x.type === 'main').length, 0);
     const est = Math.round(estimateSeconds(ordered) / 60);
@@ -1023,7 +1063,8 @@
       for (let i = exercises.length - 1; i >= 0; i--) {
         const e = exercises[i], loc = localList.find(l => variantKey(l.name) === variantKey(e.name));
         if (loc) {
-          const lm = loc.sets.filter(x => x.type === 'main').length, am = e.sets.filter(x => x.type === 'main').length;
+          // 比べるのは前回の実際のセット数（時間合わせで足したセットではない）
+          const lx = latestFor(analysis, localPlan.store, e.name).exposure, lm = Math.min(loc.sets.filter(x => x.type === 'main').length, lx && lx.main.length ? lx.main.length : Infinity), am = e.sets.filter(x => x.type === 'main').length;
           if (am < lm) { fixes.push(`${e.name}：AIが本セットを${lm}→${am}に減らしていたため、前回実績どおりの${lm}セットに戻しました`); e.sets = loc.sets.map(x => ({ ...x })); }
         } else if (!isCore(part, e.name) && !userKnows(analysis, part, e.name, rt2)) {
           fixes.push(`${e.name}：あなたがこの部位で続けている種目ではないため外しました（AIの提案）`); exercises.splice(i, 1);

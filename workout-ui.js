@@ -267,7 +267,7 @@
   const wLabel = (w, equip) => w === null || w === undefined || w === '' ? (equip === 'bodyweight' ? '自重' : '未定') : `${w}`;
   function planLine(p) {
     const st = E.planStats(p, ui.minutes);
-    return st.text + (st.over > 5 ? `。予定より約${st.over}分長くなります（本人が編集したセット・種目は自動で削りません）` : st.over < -10 ? `。予定より約${-st.over}分短いメニューです${p.edited ? '' : '（あなたが実施したことのある種目だけで作っています。足す時は「編集」→種目を追加）'}` : '');
+    return st.text + (st.over > 5 ? `。予定より約${st.over}分長くなります（本人が編集したセット・種目は自動で削りません）` : st.over < -10 ? `。予定より約${-st.over}分短いメニューです${p.edited ? '' : '（あなたが続けている種目と、その種目の過去のセット数で作っています。足りない分は「コーチからの提案」か「編集」→種目を追加で足せます）'}` : '');
   }
   function sourceBadge(p) {
     if (!p) return '';

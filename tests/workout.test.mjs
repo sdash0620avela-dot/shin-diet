@@ -224,7 +224,7 @@ test('v23.1 investigation: newest 11/17 record wins over 9/1 even when stored wi
 test('v23.1 confirmed 11/17: per-set progression and designed warm-ups (warm-ups never counted as main)', () => {
   const p = E.planSession({ store: 'shioda', part: 'legs', records: [toRecord(CONFIRMED_SESSIONS[0])], today: TODAY, minutes: 75 });
   const get = n => p.exercises.find(e => e.name === n);
-  assert.deepEqual(get('レッグプレス').sets.filter(x => x.type === 'main').map(x => [x.weight, x.reps]), [[180, 12], [170, 12], [160, 12]]); // 15回（上限）に届いたセットは重量アップ（プレート10kg刻み）。他は前回どおり
+  assert.deepEqual(get('レッグプレス').sets.filter(x => x.type === 'main').slice(0, 3).map(x => [x.weight, x.reps]), [[180, 12], [170, 12], [160, 12]]); // 15回（上限）に届いたセットは重量アップ（プレート10kg刻み）。75分に足りない時は主力に本セットを追加
   assert.deepEqual(get('レッグカール').sets.filter(x => x.type === 'main').map(x => [x.weight, x.reps]), [[85, 12], [80, 12], [75, 12]]);
   assert.deepEqual(get('レッグプレス').sets.filter(x => x.type === 'warmup').map(x => [x.weight, x.reps]), [[110, 8], [150, 4]]); // 本セット最重量180kgの60%・85%（プレート10kg刻み）
   for (const n of ['レッグプレス', 'レッグカール', 'レッグエクステンション', 'アブダクション']) assert.equal(get(n).isNew, false, n);
@@ -263,7 +263,8 @@ test('v23.3 longer time adds different exercises, never just more sets of the sa
   for (let i = 1; i < counts.length; i++) assert.ok(counts[i] >= counts[i - 1], counts.join());
   assert.ok(counts[3] > counts[0], counts.join());
   const mainsPerEx = plans.map(p => Math.max(...p.exercises.map(e => e.sets.filter(x => x.type === 'main').length)));
-  assert.ok(mainsPerEx.every(n => n <= 3), '時間を延ばしても1種目のセット数は増やさない: ' + mainsPerEx.join());
+  // 12/17：種目を足しても足りない時は、過去の最大セット数まで（主力は最後の手段で+1）。同じ種目だけを大きく増やさない
+  assert.ok(mainsPerEx.every(n => n <= 5), '1種目のセット数は過去の最大+2まで（主力のみ）: ' + mainsPerEx.join());
   // 腰痛の既往がある本人には、腰に負担のある種目（スクワット）を自動では足さない
   assert.ok(!plans[3].exercises.some(e => e.name === 'スクワット'));
   // 保存済み（AI）メニューを延ばす場合も、セットではなく種目を足す
@@ -271,7 +272,7 @@ test('v23.3 longer time adds different exercises, never just more sets of the sa
   const ai = { store: 'shioda', part: 'legs', minutes: 60, exercises: plans[0].exercises };
   const longer = E.fitPlanToTime(ai, 90, a, { profile: E.DEFAULT_PROFILE });
   assert.ok(longer.exercises.length > ai.exercises.length);
-  ai.exercises.forEach(e => assert.equal(longer.exercises.find(x => x.name === e.name).sets.length, e.sets.length));
+  ai.exercises.forEach(e => assert.ok(longer.exercises.find(x => x.name === e.name).sets.length <= e.sets.length + 2)); // 先に種目を足し、それでも足りない時だけ過去の最大セットまで
 });
 
 test('v23.4 deleted exercises never come back (edited plan is not auto-refilled; removals remembered when time changes)', () => {
@@ -488,7 +489,7 @@ test('AI plan cannot cut main sets, drop core exercises, or add exercises the us
     { name: 'レッグエクステンション', sets: le.sets.filter(x => x.type === 'main').slice(0, 2) },
     { name: 'ヒップスラスト', sets: [{ type: 'main', weight: 30, reps: 12 }] }] }, local, a, {}, null, null);
   const names = v.exercises.map(e => e.name);
-  assert.equal(v.exercises.find(e => e.name === 'レッグエクステンション').sets.filter(x => x.type === 'main').length, 5);
+  assert.ok(v.exercises.find(e => e.name === 'レッグエクステンション').sets.filter(x => x.type === 'main').length >= 5); // AIの2セットは採用せず、前回の5セット以上に戻す
   assert.ok(!names.includes('ヒップスラスト'), names.join());
   assert.ok(names.includes('アブダクション'), names.join()); // 続けている種目をAIが外したら戻す
 });
@@ -620,4 +621,21 @@ test('new-exercise suggestions: only selection evidence (A/B), not in the plan, 
   assert.equal(E.suggestNew(a, 'shioda', 'back', ['ラットプルダウン・ワイド'], {}).length, 0); // 根拠のない部位は提案しない
   const nx = E.newExercise(a, 'shioda', 'オーバーヘッドエクステンション', 'コーチの提案で追加', {});
   assert.equal(nx.reason, 'コーチの提案で追加'); assert.ok(nx.sets.some(x => x.type === 'main'));
+});
+
+test('user report 12/17: 75 minutes chosen → the plan reaches close to 75 minutes (exercises first, then sets up to the past max, then once-done, then extra sets on core only)', () => {
+  E.setConfig({});
+  const S = (w, r, t = 'main') => ({ type: t, weight: w, reps: r, done: true });
+  const day = (d, ex) => ({ date: d, workoutSessions: [{ id: d, status: 'finished', store: 'shioda', part: 'legs', startedAt: d + 'T08:00:00Z', finishedAt: d + 'T09:15:00Z', exercises: ex }] });
+  const recs = [day('2026-11-28', [{ name: 'レッグプレス', sets: [S(170, 15), S(170, 12)] }, { name: 'ヒップスラスト', sets: [S(20, 15), S(30, 10), S(30, 15)] }, { name: 'レッグエクステンション', sets: [S(80, 12), S(90, 10), S(100, 10)] }]),
+    day('2026-12-04', [{ name: 'レッグプレス', sets: [S(170, 15), S(175, 12), S(170, 12)] }, { name: 'レッグカール', sets: [S(80, 12), S(80, 11), S(80, 12), S(75, 15)] }, { name: 'レッグエクステンション', sets: [S(80, 12), S(90, 10), S(100, 11), S(100, 11), S(80, 15)] }, { name: 'アブダクション', sets: [S(100, 15), S(100, 16), S(90, 18)] }, { name: '片足レッグプレス', sets: [S(30, 12), S(37.5, 10), S(30, 12)] }]),
+    day('2026-12-11', [{ name: 'レッグプレス', sets: [S(170, 12), S(200, 10), S(150, 12)] }, { name: 'レッグカール', sets: [S(80, 12), S(80, 12)] }, { name: 'レッグエクステンション', sets: [S(80, 12), S(90, 10), S(100, 11)] }, { name: 'アブダクション', sets: [S(100, 16), S(100, 16)] }, { name: 'カーフプレス', sets: [S(150, 20), S(150, 25)] }, { name: 'アダクション', sets: [S(50, 12), S(60, 13)] }])];
+  const a = E.analyze(recs, '2026-12-17');
+  for (const m of [45, 60, 75, 90]) {
+    const p = E.planSession({ store: 'shioda', part: 'legs', analysis: a, today: '2026-12-17', minutes: m });
+    const est = E.planStats(p, m).est;
+    assert.ok(est >= m - 6 && est <= m + 5, `${m}分 → 約${est}分`);
+    if (m >= 60) assert.ok(p.exercises.find(e => e.name === 'レッグエクステンション').sets.filter(x => x.type === 'main').length >= 5, `${m}分：レッグエクステンションは過去の5セットまで戻す`);
+    assert.ok(p.exercises.find(e => e.name === 'レッグカール').sets.filter(x => x.type === 'main').length <= 4, `${m}分：主力以外は過去の最大まで`);
+  }
 });
