@@ -1,6 +1,6 @@
 {
-  "version": "2026-11-24",
-  "verifiedAt": "2026-11-24",
+  "version": "2026-12-17",
+  "verifiedAt": "2026-12-17",
   "verificationMethod": "PubMed E-utilities (esummary + efetch abstract) で書誌情報・DOI・抄録の結論部を原典照合",
   "note": "verified=true の項目だけをメニュー設計ルールに使用する。新しい候補は science/candidates.json に収集され、原典照合後にここへ追加する。 null の項目は原典抄録で確認できなかったため未記入。",
   "items": [
@@ -364,6 +364,46 @@
       "reflection": "胸の日にインクライン系を含める。",
       "url": "https://pubmed.ncbi.nlm.nih.gov/32922646/",
       "rule": "インクライン系を含める"
+    },
+    {
+      "id": "raise-equipment",
+      "pmid": "40692697",
+      "doi": "10.3389/fphys.2025.1611468",
+      "title": "Dumbbell versus cable lateral raises for lateral deltoid hypertrophy: an experimental study.",
+      "authors": "Larsen S et al.",
+      "published": "2025",
+      "citation": "Larsen S et al. 2025",
+      "verified": true,
+      "url": "https://pubmed.ncbi.nlm.nih.gov/40692697/",
+      "design": "8週間の左右ランダム割付、超音波による筋厚測定",
+      "subjects": "訓練経験者24人",
+      "finding": "サイドレイズでの三角筋中部の筋厚増加はダンベルとケーブルで同程度",
+      "strength": "単一研究・参考",
+      "limitations": "8週間の比較。肩痛への効果は不明",
+      "rule": "機器の空きと本人の好みを優先。重量は換算しない",
+      "reflection": "機器の空きと本人の好みを優先。重量は換算しない",
+      "applicability": "機器の空きと本人の好みを優先。重量は換算しない",
+      "verificationMethod": "PubMed抄録と書誌情報を照合"
+    },
+    {
+      "id": "grip-load",
+      "pmid": "24662157",
+      "doi": "10.1097/JSC.0000000000000232",
+      "title": "Effects of grip width on muscle strength and activation in the lat pull-down.",
+      "authors": "Andersen V et al.",
+      "published": "2014",
+      "citation": "Andersen V et al. 2014",
+      "verified": true,
+      "url": "https://pubmed.ncbi.nlm.nih.gov/24662157/",
+      "design": "順手3幅の急性比較、6RMと筋電図",
+      "subjects": "男性15人",
+      "finding": "順手のラットプルでは広い握りで6回扱える重量が狭い握りや中幅より小さかった",
+      "strength": "単一研究・参考",
+      "limitations": "筋肥大の比較ではない",
+      "rule": "幅の違う種目の重量をそのまま目標にしない",
+      "reflection": "幅の違う種目の重量をそのまま目標にしない",
+      "applicability": "幅の違う種目の重量をそのまま目標にしない",
+      "verificationMethod": "PubMed抄録と書誌情報を照合"
     }
   ],
   "schema": [

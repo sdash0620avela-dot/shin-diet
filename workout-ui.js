@@ -72,7 +72,7 @@
   }
   function validCached(c, a, store, part) {
     const p = c.plans[planKey(store, part)];
-    if (!p || p.version !== 2 || p.engineVersion !== E.ENGINE_VERSION || !Array.isArray(p.exercises) || !p.exercises.length) return null; // 古い版で作ったメニューは使わない
+    if (!p || p.refreshRequired || p.version !== 2 || p.engineVersion !== E.ENGINE_VERSION || !Array.isArray(p.exercises) || !p.exercises.length) return null; // 古い版で作ったメニューは使わない
     if (Date.now() - Date.parse(p.createdAt || 0) > 3 * 86400000) return null; // 3日より前に作ったメニューは作り直す
     // 参照した履歴のバージョンが今と違う（その後に筋トレした）メニューは古いので使わない
     if (p.basedOnSessions !== a.totalSessions || (p.basedOnLastDate || null) !== (a.lastSession ? a.lastSession.date : null)) return null;
@@ -767,7 +767,7 @@
       // 刻みの話はアプリの設定（プレートの刻み）で扱う。AIが細かい刻みを「好み」として保存しない
       const prefsKept = (Array.isArray(body.preferenceChanges) ? body.preferenceChanges : []).filter(p => !(p.type === 'note' && /刻み/.test(String(p.value || ''))));
       res = { reply: body.reply || '確認しました。', proposal, ratings: ratingsKept, prefs: prefsKept };
-      if (/刻み/.test(raw)) res.reply += `\n重量の刻みは設定で決めています。今の設定：プレート式・バーベルは${c.prefs.plateStep}kg刻み（変更は 設定 → プレート式・バーベルの重量の刻み）。`;
+      if (/刻み/.test(raw)) res.reply += `\n重量の刻みは設定で決めています。今の設定：プレート式・バーベルは${c.prefs.stores[ui.store]?.plateStep || c.prefs.plateStep}kg刻み（変更は 設定 → プレート式・バーベルの重量の刻み）。`;
     } catch (error) {
       const l = E.localChat(raw, active ? { ...plan, exercises: plan.exercises.map(e => ({ ...e })) } : plan, c.prefs);
       res = { reply: `（AIに接続できないため端末内で処理：${error.message}）\n${l.reply}`, proposal: l.plan ? { target: active ? 'current' : 'next', summary: '端末内の変更案', exercises: l.plan.exercises, plan: l.plan } : null, ratings: l.ratings, prefs: l.preferenceChanges };
@@ -824,7 +824,8 @@
       ${c.ratings.map((r, i) => `<div class="lv-rating"><div><b>${h(r.exercise)}</b>［${h(aspects[r.aspect] || r.aspect)}］<div class="lv-muted small">${h(r.note || r.value)}</div></div><button type="button" class="lv-mini" data-act="delrating" data-i="${i}">削除</button></div>`).join('')}
       <div class="lv-add-row"><input id="lvRatingEx" placeholder="種目名"><select id="lvRatingAspect">${Object.entries(aspects).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
       <input id="lvRatingNote" placeholder="内容（例：胸に効く／肘が痛む）"><button type="button" class="sub" data-act="addrating">評価を追加</button></div>
-      <div class="lv-card"><h3>店舗の設備</h3>${Object.entries(eq).map(([id, e]) => `<div><b>${E.storeLabel(id)}</b><div class="lv-muted small">${h(e.notes.join('／'))}${c.prefs.stores[id].missing.length ? `／本人申告でなし：${h(c.prefs.stores[id].missing.join('、'))}` : ''}</div></div>`).join('')}
+      <div class="lv-card"><h3>店舗の設備</h3>${Object.entries(eq).map(([id, e]) => `<div><b>${E.storeLabel(id)}</b><label>プレート刻み<select data-gym="${id}">${[0,2.5,5,10,20].map(n=>`<option value="${n}" ${(c.prefs.stores[id].plateStep||0)===n?'selected':''}>${n?n+' kg':'共通設定'}</option>`).join('')}</select></label>
+        <details><summary>この店舗で使えない種目</summary>${E.CATALOG.map(x=>`<label class="lv-core"><input type="checkbox" data-missing="${id}" value="${h(x.name)}" ${c.prefs.stores[id].missing.includes(x.name)?'checked':''}>${h(x.name)}</label>`).join('')}</details><div class="lv-muted small">${h(e.notes.join('／'))}${c.prefs.stores[id].missing.length ? `／本人申告でなし：${h(c.prefs.stores[id].missing.join('、'))}` : ''}</div></div>`).join('')}
       <p class="lv-muted small">ダンベルは本店・塩田店で共通、マシン・ケーブル・プレート式は店舗・機器ごとに重量を管理します。</p></div>
       <div class="lv-card"><h3>AIコーチへの指示（任意）</h3><p class="lv-muted small">以前のコーチと決めた指示があれば保存できます。毎回貼る必要はありません。</p><textarea id="lvBrief" maxlength="12000">${h(c.brief)}</textarea><button type="button" class="sub" data-act="savebrief">指示を保存</button></div>`;
   }
@@ -838,7 +839,7 @@
         rotation: get('rotation').value.split(/[→>、, ]+/).map(x => partMap[x.trim()]).filter(Boolean), injuries: get('injuries').value.split('\n').map(x => x.trim()).filter(Boolean),
         excluded: get('excluded').value.split('\n').map(x => x.trim()).filter(Boolean), restTimer: get('restTimer').checked };
       if (get('plateStep')) c.prefs = { ...(c.prefs || {}), plateStep: +get('plateStep').value };
-      c.plans = {};
+      for(const plan of Object.values(c.plans)) if(!plan.edited) plan.refreshRequired=true;
     });
     ui.plan = null; toast('プロフィールを保存しました'); renderAll();
   }
@@ -971,9 +972,24 @@
   }
   function onInput(ev) {
     const t = ev.target;
+    if (t.dataset.gym || t.dataset.missing) {
+      const id=t.dataset.gym||t.dataset.missing;
+      writeCoach(c=>{
+        const gym=c.prefs.stores[id];
+        if (t.dataset.gym) gym.plateStep=Number(t.value)||null;
+        else {
+          gym.missing=gym.missing.filter(n=>n!==t.value);
+          if(t.checked) {gym.missing.push(t.value); gym.available=gym.available.filter(n=>n!==t.value);}
+        }
+        for(const plan of Object.values(c.plans)) if(plan.store===id&&!plan.edited) plan.refreshRequired=true;
+      });
+      if(ui.store===id&&!ui.plan?.edited) ui.plan=null;
+      toast('店舗設定を保存しました。次の作成から適用します'); return;
+    }
     if (t.dataset.core) {
       const k=t.dataset.core, names=Array.from(document.querySelectorAll('[data-core="'+k+'"]:checked'),x=>x.value);
-      writeCoach(c=>{ c.prefs.coreByPart={...c.prefs.coreByPart,[k]:names}; });
+      writeCoach(c=>{ c.prefs.coreByPart={...c.prefs.coreByPart,[k]:names}; for(const plan of Object.values(c.plans)) if(plan.part===k&&!plan.edited) plan.refreshRequired=true; });
+      if (ui.part===k&&!ui.plan?.edited) ui.plan=null;
       toast('主力種目を保存しました。次の作成から優先します'); return;
     }
     if (t.id === 'lvPainInput') { ui.pain = t.value; return; }

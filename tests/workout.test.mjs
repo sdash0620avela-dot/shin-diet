@@ -568,7 +568,9 @@ test('exercise evidence grades: only exercises with verified studies; every refe
   for (const r of E.evidenceList()) { assert.ok(ids.has(r.ev), `${r.name}→${r.ev}`); assert.ok(['A', 'B', 'C', 'note'].includes(r.grade)); }
   assert.equal(E.exEvidence('オーバーヘッドエクステンション').grade, 'A');
   assert.equal(E.exEvidence('ケーブルプレスダウン').grade, 'C');
-  assert.equal(E.exEvidence('ラットプルダウン・ワイド'), null); // 研究のない種目には付けない
+  assert.equal(E.exEvidence('ラットプルダウン・ワイド').ev, 'grip-load');
+  assert.equal(E.exEvidence('DBサイドレイズ').ev, 'raise-equipment');
+  assert.equal(E.exEvidence('データのない種目'), null); // 研究のない種目には付けない
   const S = (w, r) => ({ type: 'main', weight: w, reps: r, done: true });
   const recs = ['2026-11-05', '2026-11-12', '2026-11-19', '2026-11-26'].map(d => ({ date: d, workoutSessions: [{ id: d, status: 'finished', store: 'honten', part: 'arms', startedAt: d + 'T08:00:00Z', finishedAt: d + 'T09:00:00Z', exercises: [{ name: 'ケーブルプレスダウン', sets: [S(30, 12)] }] }] }));
   const a = E.analyze(recs, '2026-12-10');

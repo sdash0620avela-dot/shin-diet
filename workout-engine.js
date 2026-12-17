@@ -415,7 +415,7 @@
     const p = prefs && typeof prefs === 'object' ? prefs : {};
     const list = v => Array.isArray(v) ? v.map(x => String(x).trim()).filter(Boolean) : [];
     const stores = {};
-    Object.keys(STORES).forEach(id => { const s = p.stores && p.stores[id] || {}; stores[id] = { missing: list(s.missing).map(canonicalName), available: list(s.available).map(canonicalName) }; });
+    Object.keys(STORES).forEach(id => { const s = p.stores && p.stores[id] || {}; stores[id] = { ...s, plateStep:[2.5,5,10,20].includes(num(s.plateStep))?num(s.plateStep):null, missing: list(s.missing).map(canonicalName), available: list(s.available).map(canonicalName) }; });
     return { coreByPart: Object.fromEntries(Object.keys(PARTS).filter(k => Array.isArray(p.coreByPart?.[k])).map(k=>[k,p.coreByPart[k].filter(n=>typeof n==="string").map(canonicalName)])), plateStep: [2.5, 5, 10, 20].includes(num(p.plateStep)) ? num(p.plateStep) : 10, unknownStoreAs: STORES[p.unknownStoreAs] ? p.unknownStoreAs : '', avoid: list(p.avoid).map(canonicalName), prefer: list(p.prefer).map(canonicalName), notes: list(p.notes), split: list(p.split).filter(x => PARTS[x]), stores, defaultMinutes: num(p.defaultMinutes), level: '' };
   }
   function profileNormalized(profile) { return { ...DEFAULT_PROFILE, ...(profile && typeof profile === 'object' ? profile : {}) }; }
@@ -605,6 +605,9 @@
   /* ---------- 種目の根拠（研究）：A＝種目を直接比べた研究で筋肥大が大きかった／B＝やり方（伸びた位置の可動域）や部位別の研究／C＝比較で劣った側
    * 研究がない種目には付けない（推測でランクを作らない）。詳細は science/evidence.json */
   const EX_EVIDENCE = {
+    'ラットプルダウン・ワイド': { grade: 'note', ev: 'grip-load', text: '順手のラットプルでは広い握りで6回扱える重量が狭い握りや中幅より小さかった。筋肥大の比較ではない。幅の違う種目の重量をそのまま目標にしない' },
+    '片手ケーブルサイドレイズ': { grade: 'note', ev: 'raise-equipment', text: 'サイドレイズでの三角筋中部の筋厚増加はダンベルとケーブルで同程度。8週間の比較。肩痛への効果は不明。機器の空きと本人の好みを優先。重量は換算しない' },
+    'DBサイドレイズ': { grade: 'note', ev: 'raise-equipment', text: 'サイドレイズでの三角筋中部の筋厚増加はダンベルとケーブルで同程度。8週間の比較。肩痛への効果は不明。機器の空きと本人の好みを優先。重量は換算しない' },
     'オーバーヘッドエクステンション': { select: true, grade: 'A', ev: 'overhead-triceps', text: '腕を頭上で行う肘伸ばしは、腕を体の横で行うより上腕三頭筋の増加が約1.4倍（長頭は約1.5倍）' },
     'ケーブルプレスダウン': { grade: 'C', ev: 'overhead-triceps', text: '腕を体の横で行う肘伸ばしは、頭上で行う（オーバーヘッド）より増加が小さかった。オーバーヘッド系も入れると効果的' },
     'スクワット': { grade: 'A', ev: 'full-squat', text: '深くしゃがむ方がハーフよりお尻・内ももの増加が大きい（太もも前は同程度）。痛みがなければ深く' },
@@ -813,7 +816,20 @@
   function userKnows(analysis, part, name, ratings) {
     return partFrequency(analysis, part, name) >= 2 || (ratingFor(name, ratings || [], 'effect') || {}).value === 'good' || /high|must/.test((ratingFor(name, ratings || [], 'priority') || {}).value || '');
   }
+  // 計算中だけその店舗の設定を使う。別店舗の候補生成へ持ち越さない。
+  function withStore(store, prefs, calculate) {
+    if (!prefs) return calculate();
+    const previous = {...CONFIG};
+    try {
+      const p = prefsNormalized(prefs);
+      setConfig({...p,plateStep:p.stores[store]?.plateStep || p.plateStep});
+      return calculate();
+    } finally { Object.assign(CONFIG,previous); }
+  }
   function fitPlanToTime(plan, minutes, analysis, ctxIn) {
+    return withStore(plan.store,ctxIn?.prefs,()=>fitAtStore(plan,minutes,analysis,ctxIn));
+  }
+  function fitAtStore(plan, minutes, analysis, ctxIn) {
     const c = ctxIn || {}, store = plan.store, part = plan.part;
     const prefs = prefsNormalized(c.prefs), profile = profileNormalized(c.profile), ratings = ratingsNormalized(c.ratings), eqp = storeEquipment(store, c.prefs);
     const ctx = { excluded: new Set([...(profile.excluded || []), ...prefs.avoid].map(canonicalName)), missing: new Set(eqp.missing.map(canonicalName)), ratings };
@@ -924,6 +940,9 @@
   }
 
   function planSession(opts) {
+    return withStore(normalizeStore(opts?.store)||'honten',opts?.prefs,()=>planAtStore(opts));
+  }
+  function planAtStore(opts) {
     const o = opts || {};
     const store = normalizeStore(o.store) || 'honten', part = PARTS[o.part] ? o.part : 'chest';
     const prefs = prefsNormalized(o.prefs), profile = profileNormalized(o.profile), ratings = ratingsNormalized(o.ratings);
@@ -1008,6 +1027,9 @@
 
   /* ---------- AI出力の検証（spec 14） ---------- */
   function validatePlan(ai, localPlan, analysis, prefs, profile, ratings, opts) {
+    return withStore(localPlan?.store,prefs,()=>validateAtStore(ai,localPlan,analysis,prefs,profile,ratings,opts));
+  }
+  function validateAtStore(ai, localPlan, analysis, prefs, profile, ratings, opts) {
     if (!ai || !Array.isArray(ai.exercises) || !ai.exercises.length) return null;
     const store = localPlan.store, eqp = storeEquipment(store, prefs), p = prefsNormalized(prefs), prof = profileNormalized(profile), rt = ratingsNormalized(ratings);
     const ctx = { excluded: new Set([...(prof.excluded || []), ...p.avoid].map(canonicalName)), missing: new Set(eqp.missing.map(canonicalName)), ratings: rt };
