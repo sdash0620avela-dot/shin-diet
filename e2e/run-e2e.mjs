@@ -127,7 +127,17 @@ const seeded = seedCloud();
   const restored=await activeSession(page);
   check('再起動後に開始時刻・完了・保留時間を復元',restored.startedAt===first.startedAt && restored.exercises[0].sets[0].done && restored.pausedMs>0);
   await page.click('[data-act="quickadd"]');
-  check('種目追加へ直接移動',await page.locator('#lvAddSel').isVisible());
+  const picker=page.locator('dialog.exercise-picker');
+  check('種目追加へ直接移動',await picker.isVisible());
+  await picker.locator('section button').first().click();
+  await picker.getByText('今日だけ',{exact:true}).click();
+  const added=await activeSession(page);
+  check('今日だけ追加し完了実績を保持',added.exercises.length===restored.exercises.length+1 && added.exercises[0].sets[0].done && added.oneOff.length===1);
+  await page.locator('[data-act="chooseSwap"]').last().click();
+  await picker.locator('section button').first().click();
+  await picker.getByText('次回からも',{exact:true}).click();
+  const rules=(await ls(page,K.settings)).workoutCoach.exerciseChoices;
+  check('店舗別の次回設定を保存',rules[added.store+':chest'][0].to===(await activeSession(page)).exercises.at(-1).name);
   await context.close();
 }
 cloud.diet_records.clear(); cloud.diet_profiles.clear(); ai.calls.length=0; seedCloud();

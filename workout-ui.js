@@ -72,7 +72,7 @@
   }
   function validCached(c, a, store, part) {
     const p = c.plans[planKey(store, part)];
-    if (!p || p.refreshRequired || p.version !== 2 || p.engineVersion !== E.ENGINE_VERSION || !Array.isArray(p.exercises) || !p.exercises.length) return null; // 古い版で作ったメニューは使わない
+    if (!p || (p.onlyDate && p.onlyDate!==today()) || p.refreshRequired || p.version !== 2 || p.engineVersion !== E.ENGINE_VERSION || !Array.isArray(p.exercises) || !p.exercises.length) return null; // 古い版で作ったメニューは使わない
     if (Date.now() - Date.parse(p.createdAt || 0) > 3 * 86400000) return null; // 3日より前に作ったメニューは作り直す
     // 参照した履歴のバージョンが今と違う（その後に筋トレした）メニューは古いので使わない
     if (p.basedOnSessions !== a.totalSessions || (p.basedOnLastDate || null) !== (a.lastSession ? a.lastSession.date : null)) return null;
@@ -86,6 +86,7 @@
     const cached = !dayInput && validCached(d.c, d.a, d.store, d.part);
     if (!d.part) { ui.plan = null; ui.planKey = ''; return null; }
     ui.plan = cached ? E.fitPlanToTime(cached, d.minutes, d.a, { prefs: d.c.prefs, profile: d.c.profile, ratings: d.c.ratings }) : localPlan(d); // 時間に合わせて種目を増減（セットの水増しはしない）
+    applyChoices(ui.plan,d.a,d.c,ui.pain,ui.fatigue);
     const key = planKey(ui.plan.store, ui.plan.part) + ':' + (dayInput ? 'day' : 'base');
     if (ui.queuedKey && ui.queuedKey !== key) { clearTimeout(resolvePlan.t); if (ui.aiState[ui.queuedKey] && ui.aiState[ui.queuedKey].state === 'queued') delete ui.aiState[ui.queuedKey]; ui.queuedKey = ''; }
     if (ui.plan.source === 'local') {
@@ -131,6 +132,7 @@
       // AIのメニューも予定時間に合わせる（短すぎる時は別の種目を追加、セットの水増しはしない）
       const aiEst = E.planStats(checked).est;
       const plan = E.fitPlanToTime({ ...checked, edited: false, minutes: 0 }, target.minutes, a, { prefs: c.prefs, profile: c.profile, ratings: c.ratings });
+      applyChoices(plan,a,coach(),ui.pain,ui.fatigue);
       const fitEst = E.planStats(plan).est;
       if (fitEst !== aiEst) plan.fixes = [...(plan.fixes || []), `AIのメニューは約${aiEst}分で予定${target.minutes}分と合わなかったため、${fitEst > aiEst ? '別の種目を追加して' : '調整して'}約${fitEst}分にしました`];
       plan.edited = false; plan.aiModel = body.model || ''; plan.aiMs = body._ms; plan.basedOnSessions = a.totalSessions; plan.basedOnLastDate = a.lastSession ? a.lastSession.date : null; plan.minutes = target.minutes;
@@ -153,7 +155,7 @@
     const c = coach(), a = analysis(), nextPart = E.recommendPart(a, c.profile, today());
     const targets = [[nextPart, 'honten'], [nextPart, 'shioda'], [donePart, 'honten'], [donePart, 'shioda']].filter((t, i, arr) => arr.findIndex(x => x[0] === t[0] && x[1] === t[1]) === i);
     const minutes = c.prefs.defaultMinutes || 60;
-    writeCoach(cc => { targets.forEach(([part, store]) => { const p = E.planSession({ store, part, minutes, analysis: a, prefs: c.prefs, profile: c.profile, ratings: c.ratings, today: today() }); cc.plans[planKey(store, part)] = p; }); cc.lastStore = doneStore; });
+    writeCoach(cc => { targets.forEach(([part, store]) => { const p = E.planSession({ store, part, minutes, analysis: a, prefs: c.prefs, profile: c.profile, ratings: c.ratings, today: today() }); cc.plans[planKey(store, part)] = applyChoices(p,a,c); }); cc.lastStore = doneStore; });
     if (!canAutoAi()) return;
     for (const store of [doneStore, doneStore === 'honten' ? 'shioda' : 'honten']) {
       const base = coach().plans[planKey(store, nextPart)];
@@ -168,6 +170,7 @@
     const plan = ui.plan || resolvePlan();
     if (!plan.exercises.length) { toast('種目がありません。種目を追加してください。'); return; }
     const session = E.newSession(plan, today(), appNowIso(), { fatigue: ui.fatigue, pain: ui.pain });
+    session.oneOff=plan.oneOff||[];
     saveActive(session, true);
     writeCoach(c => { c.lastStore = plan.store; c.active = session; });
     ui.result = null; ui.finishing = false; ui.editMode = false;
@@ -457,6 +460,8 @@
     const head = `<div class="lv-ex-head"><button type="button" class="lv-ex-title" data-act="toggleex">${['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩', '⑪', '⑫'][ei] || ei + 1} ${h(e.name)}${all ? ' ✓' : ''}</button><span class="lv-muted small">${h(E.EQUIP[e.equip] ? E.EQUIP[e.equip].label : '')}</span></div>`;
     if (collapsed) return `<section class="lv-ex done" data-ei="${ei}">${head}<div class="lv-muted small">${e.sets.filter(x => x.done).map(x => `${wLabel(x.weight, e.equip)}×${x.reps}`).join('、')}</div></section>`;
     return `<section class="lv-ex ${all ? 'done' : ''}" data-ei="${ei}">${head}
+      <button class="lv-mini" data-act="chooseSwap">種目を入れ替え</button>
+      ${recentCard(readActive()?.store||ui.store,e.name)}
       ${evidenceHtml(e)}
       ${bestHtml(e)}
       ${exEvidenceHtml(e)}
@@ -476,7 +481,9 @@
       <div class="lv-mini-actions"><button type="button" data-act="up">↑ 上へ</button><button type="button" data-act="down">↓ 下へ</button><button type="button" data-act="lr">${e.lr ? '左右別：オン' : '左右別'}</button><button type="button" data-act="rename">種目を変更</button><button type="button" data-act="delex">削除</button></div>` : ''}
     </section>`;
   }
+  let historyForCards;
   function renderTrain() {
+    historyForCards=analysis();
     const root = $('trainRoot'); if (!root) return;
     const active = readActive();
     if (!active && $('trainHomeCard')) {
@@ -531,6 +538,135 @@
     const el = $('lvSaved'); if (!el) return;
     const pending = typeof pendingCloudChanges === 'function' ? pendingCloudChanges() : 0;
     el.textContent = navigator.onLine === false ? `端末に保存済み（オフライン・未同期）` : cloudUser ? (pending ? '端末に保存済み・同期待ち' : `保存済み ${fmtTime(s.updatedAt)}`) : '端末に保存済み（未ログイン）';
+  }
+  function recentSets(a, store, name) {
+    return a.sessions.filter(s => s.store === store).slice().reverse().flatMap(s => {
+      const ex = s.exercises.find(x => E.canonicalName(x.name) === E.canonicalName(name));
+      const sets = ex?.sets.filter(x => x.type === 'main') || [];
+      return sets.length ? [{ date:s.date, sets }] : [];
+    }).slice(0, 5);
+  }
+  function recentCard(store,name,history=historyForCards) {
+    const rows = recentSets(history,store,name);
+    if (!rows.length) return '';
+    const lines = rows.map(({date,sets}) => '<p>'+h(date)+'　'+h(E.formatSets(sets))+'</p>').join('');
+    const changes = [];
+    if(rows.length>1) rows[0].sets.forEach((x,i)=>{
+      const prev=rows[1].sets[i];
+      if(prev && x.weight===prev.weight && x.reps>prev.reps) changes.push('本'+(i+1)+' ＋'+(x.reps-prev.reps)+'回');
+    });
+    return '<details class="recent"><summary>'+h(E.storeLabel(store))+'・直近'+rows.length+'回の本セット　'+h(changes.join('、'))+'</summary>'+lines+'</details>';
+  }
+  function allowedChoice(name,store,c,pain) {
+    const missing=E.storeEquipment(store,c.prefs).missing;
+    const excluded=[...missing,...c.prefs.avoid,...(c.profile.excluded||[])];
+    return !excluded.some(n=>E.canonicalName(n)===E.canonicalName(name))
+      && !/ベントオーバー|マシンプルオーバー/.test(name)
+      && !c.ratings.some(r=>r.exercise===name && (r.value==='exclude'||r.aspect==='effect'&&r.value==='low'))
+      && E.painHit(name,E.parsePain(pain||''))<6;
+  }
+  function chosenExercise(a,store,name,pain,fatigue) {
+    const ex=E.swapExercise(a,store,'',name,{fatigue:pain?5:fatigue});
+    if(!ex.sets.some(x=>x.type==='main')){
+      ex.sets.push({type:'main',weight:null,reps:E.exactEntry(name)?.reps?.[0]||10});
+    }
+    ex.reason=ex.last?'前回の実績を参照　'+ex.last:'初回は重量を確認してください';
+    return ex;
+  }
+  function applyChoices(p,a,c,pain,fatigue) {
+    const last=a.sessions.slice().reverse().find(x=>x.part===p.part && x.store===p.store);
+    const previous=last && recs().find(r=>r.date===last.date)?.workoutSessions?.find(x=>x.id===last.id);
+    const rules=[...(previous?.oneOff||[]).slice().reverse(),...(c.exerciseChoices?.[planKey(p.store,p.part)]||[])];
+    if(!rules?.length || p.edited) return p;
+    for(const {from,to} of rules){
+      if(from) p.exercises=p.exercises.filter(e=>E.canonicalName(e.name)!==E.canonicalName(from));
+      if(!to || p.removed?.includes(to) || !allowedChoice(to,p.store,c,pain) || p.exercises.some(e=>E.variantKey(e.name)===E.variantKey(to))) continue;
+      p.exercises.push(chosenExercise(a,p.store,to,pain,fatigue));
+    }
+    p.exercises=E.orderForFlow(p.exercises,p.store,c.prefs);
+    p.summary=E.planStats(p).text;
+    p.estMinutes=E.planStats(p).est;
+    return p;
+  }
+  function chooseExercise(index) {
+    const active=readActive(), p=active||ui.plan;
+    if(!p) return;
+    const old=p.exercises[index], a=analysis(), c=coach(), store=p.store;
+    const names=new Set(E.CATALOG.filter(x=>x.part===p.part).map(x=>x.name));
+    const used=new Set();
+    for(const session of a.sessions.slice().reverse()){
+      if(session.store!==store || session.part!==p.part) continue;
+      for(const e of session.exercises) used.add(e.name);
+    }
+    const candidates=[...new Set([...used,...names])].filter(n=>allowedChoice(n,store,c,active?.pain||ui.pain) && !p.exercises.some(x=>E.variantKey(x.name)===E.variantKey(n)));
+    const dlg=document.createElement('dialog');
+    dlg.className='exercise-picker';
+    dlg.innerHTML=`<form method="dialog"><button>閉じる</button></form><b>${old?h(old.name)+' を変更':'種目を追加'}</b>
+      <p>${h(E.storeLabel(store))}・${h(E.PARTS[p.part])}　使用履歴順</p>
+      <input type="search" placeholder="略称・ひらがなでも検索" aria-label="種目検索">
+      <select aria-label="器具"><option value="">すべての器具</option>${[...new Set(candidates.map(n=>E.equipOf(n)))].map(k=>`<option value="${h(k)}">${h(E.EQUIP[k]?.label||k)}</option>`).join('')}</select>
+      <section></section><footer><div>適用する種目を選択</div><button disabled>今日だけ</button><button disabled>次回からも</button></footer>`;
+    document.body.append(dlg);
+    dlg.onclose=()=>dlg.remove();
+    const list=dlg.querySelector('section'), search=dlg.querySelector('input'), equipment=dlg.querySelector('select');
+    const buttons=dlg.querySelectorAll('footer button');
+    let selected='';
+    const fold=s=>s.normalize('NFKC').toLowerCase().replace(/[ぁ-ゖ]/g,ch=>String.fromCharCode(ch.charCodeAt(0)+96)).replace(/\s/g,'');
+    function draw(){
+      selected='';
+      buttons.forEach(b=>b.disabled=true);
+      dlg.querySelector('footer div').textContent='適用する種目を選択';
+      list.replaceChildren();
+      for(const name of candidates){
+        const aliases=E.exactEntry(name)?.aliases||[];
+        if(equipment.value && E.equipOf(name)!==equipment.value || !fold([name,...aliases].join(' ')).includes(fold(search.value))) continue;
+        const item=document.createElement('div');
+        const prev=recentSets(a,store,name)[0];
+        item.innerHTML=`<button>${h(name)}<small>${prev?'前回 '+h(E.formatSets(prev.sets)):'重量を確認'}</small></button><a target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${encodeURIComponent(name+' フォーム')}">動画検索</a>`;
+        item.firstChild.onclick=()=>{
+          selected=name;
+          dlg.querySelector('footer div').textContent=name;
+          buttons.forEach(b=>b.disabled=false);
+        };
+        list.append(item);
+      }
+      if(!list.children.length) list.textContent='候補がありません。検索条件を変更してください。';
+    }
+    buttons.forEach((button,remember)=>button.onclick=()=>{
+      const now=readActive()||ui.plan;
+      if(!selected||now?.id!==p.id||now?.store!==store||now?.part!==p.part||now.exercises[index]?.name!==old?.name){
+        dlg.close();toast('メニューが更新されました。もう一度選んでください');return;
+      }
+      const ex=chosenExercise(a,store,selected,active?.pain||ui.pain,active?.fatigue||ui.fatigue);
+      const key=planKey(store,p.part);
+      const from=old?.name||'';
+      edit((target,live)=>{
+        const next=live?E.sessionExercise(ex):ex;
+        if(!old) target.exercises.push(next);
+        else {
+          const done=target.exercises[index].sets.filter(x=>x.done);
+          if(done.length) target.exercises.splice(index,1,{...target.exercises[index],sets:done},next);
+          else target.exercises.splice(index,1,next);
+        }
+        if(!remember){
+          target.oneOff=[...(target.oneOff||[]),{from:selected,to:from}];
+          if(!live) target.onlyDate=today();
+        }
+      });
+      if(remember) writeCoach(cc=>{
+        cc.exerciseChoices=cc.exerciseChoices||{};
+        const rules=cc.exerciseChoices[key]||[];
+        const prior=rules.find(r=>r.to===from);
+        const original=prior?prior.from:from;
+        const keep=rules.filter(r=>r.from!==selected && r.to!==selected && r.to!==from && (!from||r.from!==from));
+        if(original!==selected) keep.push({from:original,to:selected});
+        cc.exerciseChoices[key]=keep;
+      });
+      dlg.close();
+      toast(selected+'　'+(remember?'次回からも適用':'今日だけ適用'));
+    });
+    search.oninput=equipment.onchange=draw;
+    draw();dlg.showModal();
   }
   function addExerciseHtml(part) {
     const order = [part, ...Object.keys(E.PARTS).filter(k => k !== part)];
@@ -639,7 +775,8 @@
           return `<div class="lv-hist"><button type="button" class="lv-hist-head" data-act="histopen" data-v="${h(id)}"><b>${md(s.date)}</b> ${h(E.storeLabel(s.store))}・${h(E.PART_LABELS[s.part] || '部位不明')}<span class="lv-muted small">${s.minutes ? s.minutes + '分・' : ''}${total}セット（本${mains}）</span></button>
           ${f.open === id ? `<div class="lv-hist-body">${s.exercises.map(e => `<div><b>${h(e.rawName || e.name)}</b><div class="lv-muted small">${e.sets.map(t => `${t.type === 'warmup' ? '準備' : '本'} ${wLabel(t.weight, e.equip)}×${t.reps}`).join('／')}</div></div>`).join('') || h(s.rawText || '')}</div>` : ''}</div>`; }).join('')}
       </div>
-      <div class="lv-card"><h3>種目別の推移</h3><select data-act="graphex" id="lvGraphEx">${exNames.map(k => { const st = a.byKey[k]; return `<option value="${h(k)}" ${k === ui.graphEx ? 'selected' : ''}>${h(st.name)}（${k.startsWith('*|') ? '店舗共通' : h(E.storeLabel(st.store))}）</option>`; }).join('')}</select>${exerciseChart(a)}</div>
+      <div class="lv-card"><h3>種目別の推移</h3><select data-act="graphex" id="lvGraphEx">${exNames.map(k => { const st = a.byKey[k]; return `<option value="${h(k)}" ${k === ui.graphEx ? 'selected' : ''}>${h(st.name)}（${k.startsWith('*|') ? '店舗共通' : h(E.storeLabel(st.store))}）</option>`; }).join('')}</select>${exerciseChart(a)}
+      ${a.byKey[ui.graphEx] ? Object.keys(E.STORES).filter(id=>ui.graphEx.startsWith('*|')||id===a.byKey[ui.graphEx].store).map(id=>recentCard(id,a.byKey[ui.graphEx].name,a)).join('') : ''}</div>
       ${reviewHtml(a)}
       <div class="lv-card"><h3>種目の根拠（研究）</h3>${evidenceTable()}<p class="lv-muted small">根拠A：種目どうしを直接比べた研究で筋肥大が大きかった。根拠B：やり方（伸びた位置の可動域）や部位別の研究。比較で劣る：比べた研究で小さかった側。研究のない種目には付けていません。多くは少人数・未経験者や女性が対象の研究で、あなたに同じ差が出るとは限りません。</p></div>
       <div class="lv-card"><h3>自己ベスト・推定1RM</h3>${bestsTable(a)}<p class="lv-muted small">推定1RMはEpley式（重量×(1+回数÷30)、回数は20回まで）の推定値で、実際に1回挙げた重さではありません。マシン・ケーブルは店舗・機器ごと、ダンベルは店舗共通。</p></div>
@@ -856,7 +993,12 @@
     const root = $('trainSettingsRoot'); if (!root) return;
     const c = coach(), p = c.profile, eq = E.STORE_EQUIPMENT;
     const aspects = { effect: '効き方', pain: '痛み', preference: '好み', equipment: '設備', priority: '優先度' };
-    root.innerHTML = `<div class="lv-card"><button class="lv-mini" data-act="exportwork">バックアップを書き出す</button><details><summary>主力種目を選ぶ</summary><p>時間調整の際に優先して残します。</p>${Object.entries(E.PARTS).map(([k,label])=>`<details><summary>${h(label)}</summary>${E.CATALOG.filter(e=>e.part===k).map(e=>`<label class="lv-core"><input type="checkbox" data-core="${k}" value="${h(e.name)}" ${(c.prefs.coreByPart?.[k] ?? (k==='legs'?['スクワット','レッグプレス','レッグエクステンション']:[])).includes(e.name)?'checked':''}>${h(e.name)}</label>`).join('')}</details>`).join('')}</details></div><div class="lv-card"><h3>本人のプロフィール</h3><p class="lv-muted small">AIコーチが毎回参照します。訂正すると次のメニューから反映します。</p>
+    const savedChoices=Object.entries(c.exerciseChoices||{}).flatMap(([key,rules])=>{
+      const [store,part]=key.split(':');
+      return rules.map((r,i)=>`<p>${h(E.storeLabel(store))}・${h(E.PARTS[part])}<br>${r.from?h(r.from)+' → ':'追加　'}${h(r.to)}
+        <button class="lv-mini" data-act="forgetChoice" data-v="${h(key)}" data-i="${i}">次回の指定を解除</button></p>`);
+    });
+    root.innerHTML = `${savedChoices.length?`<div class="lv-card"><h3>次回からも使う種目</h3>${savedChoices.join('')}</div>`:''}<div class="lv-card"><button class="lv-mini" data-act="exportwork">バックアップを書き出す</button><details><summary>主力種目を選ぶ</summary><p>時間調整の際に優先して残します。</p>${Object.entries(E.PARTS).map(([k,label])=>`<details><summary>${h(label)}</summary>${E.CATALOG.filter(e=>e.part===k).map(e=>`<label class="lv-core"><input type="checkbox" data-core="${k}" value="${h(e.name)}" ${(c.prefs.coreByPart?.[k] ?? (k==='legs'?['スクワット','レッグプレス','レッグエクステンション']:[])).includes(e.name)?'checked':''}>${h(e.name)}</label>`).join('')}</details>`).join('')}</details></div><div class="lv-card"><h3>本人のプロフィール</h3><p class="lv-muted small">AIコーチが毎回参照します。訂正すると次のメニューから反映します。</p>
       <div class="lv-grid2"><label>年齢<input data-pf="age" type="number" inputmode="numeric" value="${p.age ?? ''}"></label><label>身長cm<input data-pf="heightCm" type="number" inputmode="decimal" value="${p.heightCm ?? ''}"></label>
       <label>減量開始時体重kg<input data-pf="startWeight" type="number" inputmode="decimal" value="${p.startWeight ?? ''}"></label><label>最終目標体重kg<input data-pf="goalWeight" type="number" inputmode="decimal" value="${p.goalWeight ?? ''}"></label>
       <label>通常の時間（分）<input data-pf="minutes" value="${h((p.minutes || []).join('〜'))}"></label><label>基本の総セット数<input data-pf="setsTarget" value="${h((p.setsTarget || []).join('〜'))}"></label></div>
@@ -902,6 +1044,15 @@
     const ei = exEl ? +exEl.dataset.ei : -1, si = setEl ? +setEl.dataset.si : -1;
     const replan = () => { ui.plan = null; ui.result = null; resolvePlan(); renderAll(); };
     switch (act) {
+      case 'forgetChoice':
+        writeCoach(c=>{
+          c.exerciseChoices?.[v]?.splice(Number(btn.dataset.i),1);
+          const saved=c.plans[v];
+          if(saved&&!saved.edited) saved.refreshRequired=true;
+        });
+        renderSettings();
+        toast('次回の指定を解除しました');
+        break;
       case 'exportwork': exportData(); break;
       case 'park': {
         const s=readActive(); if (!s) break;
@@ -940,7 +1091,8 @@
         break;
       }
       case 'jump': (document.querySelector('#trainRoot tr.lv-current') || $('lvFocus'))?.scrollIntoView({block:'center'}); break;
-      case 'quickadd': ui.editMode=true; renderAll(false); $('lvAddSel')?.scrollIntoView({block:'center'}); break;
+      case 'quickadd': chooseExercise(-1); break;
+      case 'chooseSwap': chooseExercise(ei); break;
       case 'report': {
         const s=ui.result.session,m=s.summary;
         const report=[s.date,E.storeLabel(s.store),E.PARTS[s.part]+'トレ',fmtTime(s.startedAt)+'〜'+fmtTime(s.finishedAt),m.minutes+'分',m.totalSets+'セット（準備'+m.warmupSets+'・本'+m.mainSets+'）',m.totalReps+'回',m.calories?'推定活動消費 '+m.calories.extra+' kcal':'活動消費未算出'].join('　');
