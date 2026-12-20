@@ -308,7 +308,11 @@
   function keepInputs(fn) {
     const ids = ['lvPainInput', 'lvChatInput', 'lvPain', 'lvNote', 'lvAddName', 'lvHistQ'];
     const kept = ids.map(id => [id, $(id) && $(id).value, document.activeElement && document.activeElement.id === id]).filter(([, v]) => v);
+    const notes = () => Array.from(document.querySelectorAll('#trainRoot .training-notes'));
+    const title = el => el.closest('.lv-ex').querySelector('.lv-ex-title').textContent;
+    const opened = new Set(notes().filter(el => el.open).map(title));
     const y = window.scrollY; fn();
+    for (const el of notes()) if (opened.has(title(el))) el.open = true;
     kept.forEach(([id, v, f]) => { const el = $(id); if (el) { el.value = v; if (f) el.focus(); } });
     if(window.scrollY!==y) window.scrollTo({top:y,behavior:"instant"});
   }

@@ -943,6 +943,10 @@
       for (let round = 0; round < 2 && budget - secs > 5 * 60; round++) for (const e of top) { // 主力は最大2セットまで
         if (budget - secs <= 5 * 60) break;
         const mains = e.sets.filter(x => x.type === 'main'); if (!mains.length) continue;
+        // AIの調整と時間変更を繰り返しても、過去の最大からの上積みは合計2本まで。
+        const prior = latestFor(analysis, store, e.name).stat?.exposures || [];
+        const priorMax = Math.max(0, ...prior.map(x => x.main.length));
+        if (mains.length >= (priorMax || 3) + 2) continue;
         const lastMain = mains[mains.length - 1]; e.sets.push({ type: 'main', weight: lastMain.weight, reps: lastMain.reps }); secs = estimateSeconds(exercises);
         if (!/主力種目に本セットを追加/.test(e.reason || '')) e.reason = `${e.reason || ''} 予定${minutes}分に合わせて主力種目に本セットを追加（この部位で続けている種目が他にないため）。`.trim();
       }
