@@ -715,19 +715,33 @@
       rest.splice(insertAt < 0 ? rest.length : insertAt, 0, ...items);
       list = rest;
     });
-    // 塩田店：ケーブル1台。連続ブロックが15分を超えたら、間に他の種目を挟む
-    const eqp = STORE_EQUIPMENT[store];
-    if (eqp && eqp.cableBlockMinutes) {
-      let block = 0;
-      for (let i = 0; i < list.length; i++) {
-        if (equipOf(list[i].name) !== 'cable') { block = 0; continue; }
-        block += estimateSeconds([list[i]]) / 60;
-        if (block > eqp.cableBlockMinutes && i > 0 && equipOf(list[i - 1].name) === 'cable') {
-          const j = list.findIndex((x, k) => k > i && equipOf(x.name) !== 'cable');
-          if (j > 0) { const [m] = list.splice(j, 1); list.splice(i, 0, m); block = 0; }
-        }
-      }
+    // 同じ台を使える種目を一つのまとまりとして扱う。
+    const limit = STORE_EQUIPMENT[store]?.cableBlockMinutes;
+    const cable = e => equipOf(e.name) === 'cable';
+    const cables = list.filter(cable);
+    if (!limit || estimateSeconds(cables) <= limit * 60) return list;
+    const blocks = [];
+    for (const exercise of cables) {
+      const block = blocks.find(group => estimateSeconds([...group, exercise]) <= limit * 60);
+      if (block) block.push(exercise);
+      else blocks.push([exercise]);
     }
+    const groups = [];
+    for (const exercise of list.filter(e => !cable(e))) {
+      const key = stationOf(exercise) || (equipOf(exercise.name) === 'dumbbell' ? 'dumbbell' : exercise.name);
+      if (groups.at(-1)?.key !== key) groups.push({ key, items: [] });
+      groups.at(-1).items.push(exercise);
+    }
+    // ケーブルの間にダンベルを1種目だけ挟んで往復することを避ける。
+    const before = list.findIndex(cable);
+    const first = Math.min(groups.filter(g => list.indexOf(g.items[0]) < before).length,
+      Math.max(0, groups.length - blocks.length + 1));
+    list = groups.splice(0, first).flatMap(g => g.items);
+    blocks.forEach((block, index) => {
+      if (index && groups.length) list.push(...groups.shift().items);
+      list.push(...block);
+    });
+    list.push(...groups.flatMap(g => g.items));
     return list;
   }
 

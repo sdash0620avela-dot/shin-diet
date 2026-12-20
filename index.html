@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>AI Life Navi v25.7 筋トレ専用AIコーチ</title>
+<title>AI Life Navi v25.8 筋トレ専用AIコーチ</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#007AFF">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -449,12 +449,45 @@ body.lv #lvToast{top:calc(8px + env(safe-area-inset-top));bottom:auto;pointer-ev
 .exercise-picker button:disabled{opacity:.5}
 .recent{font-size:14px;background:var(--bg);border-radius:10px}
 .recent p{padding:5px 10px;margin:0}
-</style></head>
+</style><style>
+#trainHomeCard:not(:has(.run-context)){
+ position:relative;overflow:hidden;padding:21px;border-radius:25px;
+ background:radial-gradient(ellipse at 94% -20%,#495aff 0,transparent 63%),linear-gradient(132deg,#112959,#09152d 85%);
+ color:white;box-shadow:0 10px 30px #102f741e
+}
+#trainHomeCard:not(:has(.run-context))::before{
+ content:"";position:absolute;right:-23px;top:-82px;width:125px;height:205px;
+ border:2px solid #a9edff66;border-radius:50%;transform:rotate(36deg);
+ box-shadow:0 0 0 9px #87deff20,0 0 0 20px #87deff20,0 0 0 31px #87deff20;
+ pointer-events:none
+}
+#trainHomeCard .lv-title{font-size:clamp(21px,6vw,28px);letter-spacing:-.03em;margin:6px 0 12px}
+#trainHomeCard .lv-eyebrow{color:#cfe2ff;letter-spacing:.06em}
+.week-title,.week-strip,.ex-actions{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.week-title{color:#bbcbef;font-size:13px;margin:17px 0 10px}
+.week-title b{color:white}
+.week-strip span{text-align:center;color:#c3d3ef;font-size:12px}
+.week-strip b{display:grid;place-items:center;color:white;margin-top:6px;font:650 15px system-ui;width:clamp(29px,8.6vw,40px);aspect-ratio:1;background:#ffffff12;border-radius:50%}
+.week-strip .trained b{background:#84f5ce;color:#003c3b}
+.week-strip .current b{outline:2px solid #99cbff;outline-offset:2px}
+#trainRoot .setup,#trainRoot .lv-ex{border-radius:21px;padding:15px;box-shadow:0 4px 18px #09153008}
+#trainRoot .lv-ex-title{font-size:18px;line-height:1.4;text-align:left}
+#trainRoot .lv-ex-head{margin-bottom:10px}
+#trainRoot .lv-coach{border:0;border-left:3px solid #4289fc;border-radius:0;padding:3px 10px;background:transparent;color:var(--ink);font-size:14px;line-height:1.5}
+#trainRoot .lv-coach div{font-size:13px;color:var(--muted)}
+#trainRoot .lv-sets th{font-size:13px}
+#trainRoot .ex-actions button{flex:1;min-height:44px;font-size:14px;padding:5px;margin:5px 0}
+.training-notes>summary,.lv-why>summary{padding:12px 0;min-height:44px;font-size:14px;color:var(--accent)}
+#trainRoot .lv-last{font-size:14px;font-weight:500}
+.route-line{font-size:15px;font-weight:700;line-height:1.65;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
+@media(prefers-color-scheme:dark){body.lv{--bg:#090e18;--card:#141e2e;--line:#27344a;--muted:#b0bfd5}#trainRoot .lv-coach div{color:#b9cff0}}
+</style>
+</head>
 <body class="lv" data-record-focus="daily">
 <div id="updateNotice" class="updateNotice" role="status" aria-live="polite"><span>新しい版を利用できます</span><button type="button" onclick="location.reload()">更新する</button></div>
 
 <header class="app-header">
-  <div class="version-pill">v25.7 筋トレ専用AIコーチ</div>
+  <div class="version-pill">v25.8 筋トレ専用AIコーチ</div>
   <h1 id="appTitle">AI Diet</h1>
   <p id="appSubhead" class="subhead">自分の目標に合わせて記録・評価</p>
 </header>
@@ -914,7 +947,7 @@ if('serviceWorker' in navigator){
   }).catch(()=>{});
 }
 const $=id=>document.getElementById(id);
-const APP_VERSION='25.7';
+const APP_VERSION='25.8';
 const APP_PUBLIC_URL='https://sdash0620avela-dot.github.io/shin-diet/';
 const AI_CONSENT_VERSION='1';
 async function fetchWithTimeout(url,options={},timeoutMs=60000){

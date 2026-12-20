@@ -641,3 +641,12 @@ test('user report 12/17: 75 minutes chosen → the plan reaches close to 75 minu
     assert.ok(p.exercises.find(e => e.name === 'レッグカール').sets.filter(x => x.type === 'main').length <= 4, `${m}分：主力以外は過去の最大まで`);
   }
 });
+
+test('腕の動線：塩田はケーブルの間にダンベルをまとめ、本店はケーブルを連続', () => {
+  const items = ['ケーブルプレスダウン','インクラインカール','ワンハンドケーブルカール','ダンベルハンマーカール'].map(name => ({name, sets:Array(4).fill({type:'main'}), restSec:105}));
+  for (const store of ['shioda','honten']) {
+    const ordered = E.orderForFlow(items,store);
+    assert.deepEqual(ordered.map(e=>items.indexOf(e)),store==='shioda'?[0,1,3,2]:[0,2,1,3]);
+    assert.deepEqual(E.orderForFlow(ordered,store),ordered);
+  }
+});
