@@ -452,6 +452,7 @@ cloud.diet_records.clear(); cloud.diet_profiles.clear(); ai.calls.length=0; seed
   const { context, page } = await newDevice();
   await page.goto(BASE); await ready(page);
   await page.click('#trainRoot [data-act="store"][data-v="honten"]'); await page.click('#trainRoot [data-act="part"][data-v="chest"]'); await page.locator('#trainRoot .lv-ex').first().waitFor();
+  await page.locator('.training-notes').evaluateAll(nodes=>nodes.forEach(n=>n.open=true));
   await page.waitForFunction(() => /自己ベスト \d/.test(document.querySelector('#trainRoot').innerText), null, { timeout: 10000 }).catch(() => {});
   const cp = page.locator('#trainRoot .lv-ex', { hasText: 'チェストプレス' }).filter({ hasNotText: 'インクライン' }).first();
   const bestLine = await cp.locator('.lv-best').innerText();
@@ -544,6 +545,7 @@ cloud.diet_records.clear(); cloud.diet_profiles.clear(); ai.calls.length=0; seed
     localStorage.setItem(k, JSON.stringify(r)); });
   await page.click('#trainRoot [data-act="store"][data-v="shioda"]'); await page.click('#trainRoot [data-act="part"][data-v="arms"]'); await page.locator('#trainRoot .lv-ex').first().waitFor();
   const ez = page.locator('#trainRoot .lv-ex', { hasText: 'EZバーカール' }).first();
+  await ez.locator('.training-notes summary').first().click();
   const stallText = (await ez.locator('.lv-stall').count()) ? await ez.locator('.lv-stall').innerText() : '';
   check('停滞（最近3回更新なし）の種目に、理由と同じ動きの入れ替え候補を表示（自動では入れ替えない）', /停滞：最近3回、推定1RMの更新なし/.test(stallText) && /入れ替える/.test(stallText) && /維持も成果/.test(stallText) && await page.evaluate(() => WorkoutUI._ui.plan.exercises.some(e => e.name === 'EZバーカール')), stallText.replace(/\s+/g, ' ').slice(0, 140));
   const alt = await ez.locator('[data-act="swapex"]').first().getAttribute('data-v');
