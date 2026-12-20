@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>AI Life Navi v25.6 筋トレ専用AIコーチ</title>
+<title>AI Life Navi v25.7 筋トレ専用AIコーチ</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#007AFF">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -430,12 +430,31 @@ body.lv #lvToast{top:calc(8px + env(safe-area-inset-top));bottom:auto;pointer-ev
 #trainRoot .lv-cmp{padding-block:14px}
 @media(max-width:365px){#trainRoot .setup button{font-size:14px}.run-pair b{font-size:22px}#lvFocus .run-step button[data-act=number]{font-size:28px}}
 </style>
-</head>
+<style>
+.exercise-picker{width:min(96vw,500px);padding:16px;border:1px solid var(--line);border-radius:22px;background:var(--card);color:var(--text);height:85dvh}
+.exercise-picker[open]{display:flex;flex-direction:column;gap:8px}
+.exercise-picker::backdrop{background:#06163499}
+.exercise-picker form{position:absolute;right:12px;top:8px}
+.exercise-picker>b{padding-right:64px}
+.exercise-picker p{margin:2px 0;font-size:13px}
+.exercise-picker section{overflow:auto;flex:1;display:block}
+.exercise-picker section div,.exercise-picker footer{display:flex;align-items:center;gap:8px;border-top:1px solid var(--line)}
+.exercise-picker button,.recent summary,[data-act=chooseSwap]{min-height:44px;color:var(--accent);font-weight:700;padding:10px;background:transparent}
+.exercise-picker section button{text-align:left;flex:1;color:inherit}
+.exercise-picker small{display:block;color:var(--muted)}
+.exercise-picker a{font-size:13px;color:var(--accent);padding:12px 0}
+.exercise-picker footer{flex-wrap:wrap;padding-top:8px}
+.exercise-picker footer div{width:100%;font-weight:bold}
+.exercise-picker footer button{flex:1;background:#115ad1;color:white;border-radius:12px}
+.exercise-picker button:disabled{opacity:.5}
+.recent{font-size:14px;background:var(--bg);border-radius:10px}
+.recent p{padding:5px 10px;margin:0}
+</style></head>
 <body class="lv" data-record-focus="daily">
 <div id="updateNotice" class="updateNotice" role="status" aria-live="polite"><span>新しい版を利用できます</span><button type="button" onclick="location.reload()">更新する</button></div>
 
 <header class="app-header">
-  <div class="version-pill">v25.6 筋トレ専用AIコーチ</div>
+  <div class="version-pill">v25.7 筋トレ専用AIコーチ</div>
   <h1 id="appTitle">AI Diet</h1>
   <p id="appSubhead" class="subhead">自分の目標に合わせて記録・評価</p>
 </header>
@@ -895,7 +914,7 @@ if('serviceWorker' in navigator){
   }).catch(()=>{});
 }
 const $=id=>document.getElementById(id);
-const APP_VERSION='25.6';
+const APP_VERSION='25.7';
 const APP_PUBLIC_URL='https://sdash0620avela-dot.github.io/shin-diet/';
 const AI_CONSENT_VERSION='1';
 async function fetchWithTimeout(url,options={},timeoutMs=60000){
