@@ -261,7 +261,7 @@
     const r = readRest(), left = restLeft(r);
     if (!r || left <= 0) { el.innerHTML = ''; el.classList.remove('on'); if (r && left <= 0 && r.pausedLeft == null) { localStorage.removeItem(restKey()); try { navigator.vibrate && navigator.vibrate(200); } catch (e) {} } return; }
     el.classList.add('on');
-    el.innerHTML = `<span class="lv-rest-time">休憩 ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</span><button type="button" data-act="restpause">${r.pausedLeft != null ? '再開' : '一時停止'}</button><button type="button" data-act="restplus">+30秒</button><button type="button" data-act="restskip">スキップ</button>`;
+    el.innerHTML = `<span class="lv-rest-time">休憩 ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</span><button type="button" data-act="restpause">${r.pausedLeft != null ? '再開' : '一時停止'}</button><button type="button" data-act="restminus" aria-label="30秒短縮">−30</button><button type="button" data-act="restplus">+30秒</button><button type="button" data-act="restskip">スキップ</button>`;
   }
 
   /* ---------- 描画共通 ---------- */
@@ -324,7 +324,7 @@
 
   /* ---------- ホーム（今日の部位と前回情報） ---------- */
   function selectorsHtml() {
-    return `<div class="lv-card setup"><div class="lv-row-label">店舗</div><div class="lv-seg" role="group" aria-label="店舗">${Object.values(E.STORES).map(s => `<button type="button" class="${s.id === ui.store ? 'on' : ''}" data-act="store" data-v="${s.id}" aria-pressed="${s.id === ui.store}">${s.label}</button>`).join('')}</div>
+    return `${studioMenu()}<div class="lv-card setup"><div class="lv-row-label">店舗</div><div class="lv-seg" role="group" aria-label="店舗">${Object.values(E.STORES).map(s => `<button type="button" class="${s.id === ui.store ? 'on' : ''}" data-act="store" data-v="${s.id}" aria-pressed="${s.id === ui.store}">${s.label}</button>`).join('')}</div>
       <div class="lv-row-label">今日の部位を選択</div><div class="lv-chips five">${Object.entries(E.PARTS).map(([k, v]) => `<button type="button" class="${k === ui.part ? 'on' : ''}" data-act="part" data-v="${k}" aria-pressed="${k === ui.part}">${v}</button>`).join('')}</div>
       <div class="lv-row-label">予定時間</div><div class="lv-chips four">${[45, 60, 75, 90].map(m => `<button type="button" class="${m === ui.minutes ? 'on' : ''}" data-act="minutes" data-v="${m}">${m}分</button>`).join('')}</div>
       <div class="lv-row-label">疲労度</div><div class="lv-chips five">${[1, 2, 3, 4, 5].map(n => `<button type="button" class="${n === ui.fatigue ? 'on' : ''}" data-act="fatigue" data-v="${n}">${n}</button>`).join('')}</div>
@@ -379,6 +379,121 @@
       mutate(s=>{s.exercises[i].collapsed=false;},true);
     }
     return $('trainRoot').querySelector(`[data-ei="${i}"] tr[data-si="${j}"]`);
+  }
+  function sheet(title,html,action){
+    const d=document.createElement('dialog');
+    d.className='studio';
+    d.innerHTML='<header><strong>'+h(title)+'</strong><button aria-label="閉じる" data-close>×</button></header>'+html;
+    d.onclick=ev=>{
+      const b=ev.target.closest('button');
+      if(!b)return;
+      if(b.hasAttribute('data-close'))d.close();
+      else action?.(b,d);
+    };
+    d.onclose=()=>d.remove();
+    document.body.append(d);d.showModal();
+    return d;
+  }
+  const volumeOf=sets=>sets.reduce((a,x)=>a+(Number(x.weight)||0)*(Number(x.reps)||0),0);
+  const kgText=n=>n.toLocaleString('ja-JP',{maximumFractionDigits:2})+' kg';
+  function studioMenu(){
+    return '<div class="studio-menu"><button data-act="studio" data-v="stats"><i>▥</i>ボリューム</button><button data-act="studio" data-v="map"><i>◎</i>回復チェック</button><button data-act="studio" data-v="list"><i>≡</i>ルーティン</button></div>';
+  }
+  function progressSheet(offset=0){
+    const sessions=analysis().sessions, day=86400000,now=Date.parse(today());
+    const start=now-((new Date(now).getUTCDay()+6)%7+offset*7)*day;
+    const week=t=>Array.from({length:7},(_,i)=>{
+      const date=new Date(t+i*day).toISOString().slice(0,10);
+      const rows=sessions.filter(s=>s.date===date);
+      const sets=rows.flatMap(s=>s.exercises.flatMap(e=>e.sets.filter(x=>x.type==='main')));
+      return {date,rows,sets,kg:volumeOf(sets)};
+    });
+    const days=week(start),prev=week(start-7*day),max=Math.max(1,...days.map(d=>d.kg));
+    const sum=a=>a.reduce((v,d)=>v+d.kg,0),delta=sum(days)-sum(prev);
+    sheet('週間ボリューム','<div class="st-row"><button data-shift="1">‹ 前週</button>'+md(days[0].date)+' – '+md(days[6].date)+'<button data-shift="-1" '+(!offset?'disabled':'')+'>翌週 ›</button></div><h2>'+kgText(sum(days))+'</h2>'+
+      '<p>前週合計との差　'+(delta>0?'+':'')+kgText(delta)+'　／　本セット '+days.flatMap(d=>d.sets).length+'本</p>'+
+      '<div class="st-chart">'+days.map((d,i)=>'<button data-day="'+i+'"><span style="height:'+Math.max(2,110*d.kg/max)+'px;opacity:'+(d.kg?1:.2)+'"></span>'+'月火水木金土日'[i]+'</button>').join('')+'</div><div id="stDay">曜日をタップして記録を見る</div><p>本セットの記録重量 × 回数。片手・片側は記録値のまま。自重と重量未入力は重量集計から除外。</p>',(b,d)=>{
+        if(b.dataset.shift){d.close();progressSheet(offset+Number(b.dataset.shift));return}
+        const x=days[b.dataset.day];
+        d.querySelector('#stDay').textContent=md(x.date)+'　'+(x.rows.map(r=>E.PARTS[r.part]).join('・')||'記録なし')+'　'+kgText(x.kg)+'　'+x.sets.length+'本';
+      });
+  }
+  function recoverySheet(){
+    const sessions=analysis().sessions,now=Date.parse(today());
+    const data=Object.entries(E.PARTS).map(([key,label])=>{
+      const logs=sessions.filter(s=>s.part===key&&s.date<=today()&&s.exercises.some(e=>e.sets.some(x=>x.type==='main')));
+      const last=logs.at(-1),gap=last?(now-Date.parse(last.date))/86400000:null;
+      return {key,label,gap,count:last?.exercises.flatMap(e=>e.sets.filter(x=>x.type==='main')).length,color:gap==null?'#828da1':gap===0?'#fa6679':gap===1?'#ffae52':'#36b9aa'};
+    });
+    const shape=(key,path)=>'<path fill="'+data.find(x=>x.key===key).color+'" d="'+path+'"/>';
+    const side=back=>shape('shoulders','M37 28Q12 25 12 50L24 48Z')+shape('arms','M12 52L24 50 16 82 5 102 0 99Z')+
+      (back?shape('back','M49 26L36 30 25 51 39 84 49 70Z'):shape('chest','M49 33L36 31 26 50 31 59 49 55Z'))+
+      shape('legs','M34 93L49 99 46 141 33 142 28 116ZM33 146L45 145 41 184 33 185 30 162Z');
+    const body=back=>'<svg viewBox="0 0 100 190" width="112" role="img" aria-label="'+(back?'背面':'正面')+'"><g fill="#8896ab55"><ellipse cx="50" cy="14" rx="11" ry="14"/><path d="M36 28H64L74 52 65 93 50 102 35 93 26 52Z"/></g>'+side(back)+'<g transform="translate(100 0) scale(-1 1)">'+side(back)+'</g></svg>';
+    sheet('回復チェック','<p>最後に本セットを行った日</p><div class="st-body">'+body(false)+body(true)+'</div>'+data.map(x=>'<div class="st-row"><b style="border-left:5px solid '+x.color+';padding-left:12px">'+h(x.label)+'</b><span>'+(x.gap==null?'記録なし':(x.gap===0?'今日':x.gap+'日前')+'　'+x.count+'本')+'</span></div>').join('')+'<p>記録した主な部位ごとの経過日数です。補助筋や実際の回復度は測定していません。</p>');
+  }
+  function routines(){
+    const store=ui.store,all=coach().myFlows||[], saved=all.filter(x=>x.store===store);
+    const rows=[...saved,...Object.entries(E.PARTS).map(([part,label])=>({part,name:label+'トレ',store}))];
+    sheet(E.storeLabel(store)+'・マイルーティン',(ui.plan?'<button class="solid" data-save>＋ 今の種目順を保存</button>':'')+
+      rows.map((r,i)=>'<button class="st-card" data-index="'+i+'"><b>'+h(r.name)+'</b><small>'+(r.names?r.names.length+'種目 ・ 保存済み':'履歴と今日の条件で作成')+'　›</small></button>').join(''),(b,d)=>{
+        if(b.hasAttribute('data-save')){
+          const p=ui.plan;if(!p||p.store!==store)return;
+          const name=prompt('ルーティン名',E.PARTS[p.part]+' '+p.exercises.length+'種目')?.trim();
+          if(!name)return;
+          writeCoach(c=>{c.myFlows=[{id:Date.now(),name:name.slice(0,40),part:p.part,store,names:p.exercises.map(e=>e.name)},...(c.myFlows||[])]});d.close();routines();return;
+        }
+        const r=rows[b.dataset.index]; d.close();
+        const p=E.planSession({store,part:r.part,minutes:ui.minutes,analysis:analysis(),prefs:coach().prefs,profile:coach().profile,ratings:coach().ratings,today:today(),fatigue:ui.fatigue,pain:ui.pain});
+        const items=r.names?r.names.map(n=>p.exercises.find(e=>e.name===n)).filter(Boolean):p.exercises;
+        sheet(r.name,'<p>'+h(E.storeLabel(store))+'　'+items.length+'種目'+(r.names&&r.names.length!==items.length?'　今日の候補にない種目は除外':'')+'</p>'+
+          items.map((e,i)=>'<div class="st-row"><b>'+(i+1)+'　'+h(e.name)+'</b><span>'+e.sets.length+'本</span></div><a href="'+h(E.formVideoUrl(e.name))+'" target="_blank" rel="noopener">▶ フォーム動画を検索</a>').join('')+
+          '<button class="solid" data-use '+(!items.length?'disabled':'')+'>この構成で準備する</button>'+(r.names?'<button data-delete>保存したルーティンを削除</button>':''),(btn,dlg)=>{
+            if(btn.hasAttribute('data-delete')){if(confirm('保存した種目順を削除しますか？')){writeCoach(c=>{c.myFlows=c.myFlows.filter(x=>x.id!==r.id)});dlg.close();routines()}return}
+            if(readActive()||ui.store!==store)return;
+            if(coach().plans[planKey(store,r.part)]?.edited&&!confirm('この部位の編集済み案を置き換えますか？'))return;
+            ui.part=r.part;ui.plan=p;p.exercises=items;
+            writeCoach(c=>{c.today={date:today(),store,part:r.part}});savePlanEdit(true);dlg.close();renderAll();
+          });
+      });
+  }
+  function effortSheet(ei,si){
+    const s=readActive(),e=s?.exercises[ei],x=e?.sets[si];if(!x)return;
+    const next=e.sets.slice(si+1).find(t=>!t.done&&t.type==='main');
+    let suggested=null;
+    let rpe=x.rir==null?null:10-x.rir,kind=x.style||x.type;
+    const d=sheet(e.name+' ・ '+(si+1)+'本目','<p>セットタイプ</p><div class="st-types">'+
+      Object.entries({main:'通常',warmup:'準備',drop:'ドロップ',failure:'限界まで'}).map(([k,v])=>'<button data-kind="'+k+'">'+v+'</button>').join('')+'</div>'+
+      '<p>主観的な強度（RPE）</p><div class="st-types">'+[5,6,7,8,9,10].map(n=>'<button data-rpe="'+n+'">'+n+'</button>').join('')+'</div><button data-rpe="">未入力</button><p id="stFeel"></p><div id="stNext"></div><button class="solid" data-commit>記録する</button>',(b,dlg)=>{
+        if(b.hasAttribute('data-commit')||b.hasAttribute('data-apply')){
+          if(b.hasAttribute('data-apply')&&suggested!=null){
+            const target=readActive()?.exercises[ei]?.sets.find(t=>t.id===next.id);
+            if(!target||target.done||target.reps!==next.reps||target.weight!==next.weight){dlg.close();return}
+          }
+          const cur=readActive();
+          if(!cur||cur.id!==s.id||cur.exercises[ei]?.sets[si]?.id!==x.id){dlg.close();return}
+          mutate(a=>{const t=a.exercises[ei].sets[si];t.type=kind==='warmup'?'warmup':'main';t.style=kind===t.type?null:kind;t.rir=rpe==null?null:10-rpe;
+            if(b.hasAttribute('data-apply')&&suggested!=null)a.exercises[ei].sets.find(q=>q.id===next.id).reps=suggested;
+          },true);dlg.close();return;
+        }
+        if(b.dataset.kind)kind=b.dataset.kind;
+        if(b.hasAttribute('data-rpe'))rpe=b.dataset.rpe?Number(b.dataset.rpe):null;
+        update();
+      });
+    function update(){
+      d.querySelectorAll('[data-kind],[data-rpe]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.kind===kind||b.dataset.rpe===String(rpe??'')));
+      d.querySelector('#stFeel').textContent=rpe==null?'強度は任意です':rpe===10?'あと0回 ・ 限界':'あと'+(10-rpe)+'回'+(rpe===5?'以上':'')+'できる感覚';
+      const out=d.querySelector('#stNext');
+      out.textContent=next?'次の本セット予定　'+wLabel(next.weight,e.equip)+' × '+next.reps+'回':'次の本セットなし';
+      suggested=null;
+      if(next&&x.done&&kind!=='warmup'&&x.weight===next.weight&&x.reps>1&&next.reps>=x.reps&&(rpe===10||kind==='failure')){
+        suggested=x.reps-1;
+        const apply=document.createElement('button');
+        apply.dataset.apply='';apply.className='solid';
+        apply.textContent='限界に達したので次を同重量で'+suggested+'回に変更';
+        out.append(apply);
+      }
+    }update();
   }
   function weekStrip(sessions) {
     const date = new Date(today()+'T00:00:00Z');
@@ -503,7 +618,7 @@
       })()}
       <table class="lv-sets"><thead><tr><th>区分</th><th>重量kg</th><th>回数</th><th>完了</th></tr></thead><tbody>
       ${e.sets.map((x, si) => { const label = x.type === 'warmup' ? `準備${++w}` : `本${++m}`, mark = x.type === 'warmup' ? '' : ((coachInfo(e) || {}).marks || [])[m - 1] || ''; return `<tr class="${x.done ? 'done' : ''}" data-si="${si}">
-        <td><button type="button" class="lv-type ${x.type}" data-act="settype" ${ui.editMode ? '' : 'tabindex="-1"'}>${label}${x.side || ''}${mark ? `<small class="lv-mark">${h(mark)}</small>` : ''}</button></td>
+        <td><button type="button" class="lv-type ${x.type}" data-act="${live&&!ui.editMode?'effort':'settype'}" ${live||ui.editMode ? '' : 'tabindex="-1"'}>${label}${x.side || ''}${live?'<small>'+(x.style==='drop'?'↓ ':x.style==='failure'?'限界 ':'')+(x.rir==null?'強度 ＋':'RPE '+(10-x.rir))+'</small>':''}${mark ? `<small class="lv-mark">${h(mark)}</small>` : ''}</button></td>
         <td><input type="number" inputmode="decimal" step="0.5" min="0" data-f="weight" value="${x.weight ?? ''}" placeholder="${e.equip === 'bodyweight' ? '自重' : '—'}" aria-label="${label}の重量"></td>
         <td><input type="number" inputmode="numeric" step="1" min="0" data-f="reps" value="${x.reps ?? ''}" aria-label="${label}の回数"></td>
         <td><button type="button" class="lv-check" data-act="done" aria-pressed="${!!x.done}" ${live ? '' : 'disabled aria-disabled="true" title="開始後にチェックできます"'} aria-label="${label}を完了">${x.done ? '✓' : ''}</button></td></tr>
@@ -545,7 +660,7 @@ ${ui.editMode ? `<div class="lv-mini-actions"><button type="button" data-act="ad
     const done = active ? active.exercises.reduce((a, e) => a + e.sets.filter(x => x.done).length, 0) : 0, total = p.exercises.reduce((a, e) => a + e.sets.length, 0);
     const warmN = p.exercises.reduce((a, e) => a + e.sets.filter(x => x.type === 'warmup').length, 0);
     const head = active
-      ? `<div class="lv-live-head" id="lvLiveHead"><div class="lv-live-top"><b>${md(active.date)}　${h(E.storeLabel(active.store))}・${h(E.PARTS[active.part] || '')}</b><span id="lvCount">${done}/${total}</span></div>
+      ? `<div class="lv-live-head" id="lvLiveHead"><div class="lv-live-top"><b>${md(active.date)}　${h(E.storeLabel(active.store))}・${h(E.PARTS[active.part] || '')}</b><span id="stLoad"></span><span id="lvCount">${done}/${total}</span></div>
           <div class="lv-muted small">開始 ${fmtTime(active.startedAt)}｜経過 <span id="lvElapsed">0分</span>｜<span id="lvSaved">自動保存済み</span></div>
           <div class="lv-progress"><div id="lvBar" style="width:${total ? Math.round(done / total * 100) : 0}%"></div></div></div>`
       : `${selectorsHtml()}<div class="lv-card lv-plan-card"><div class="lv-plan-head">${sourceBadge(p)}<span class="lv-muted" id="lvPlanSummary">${h(planLine(p))}</span></div>
@@ -560,7 +675,7 @@ ${ui.editMode ? `<div class="lv-mini-actions"><button type="button" data-act="ad
       ${ui.editMode ? `<div class="lv-card">${addExerciseHtml(p.part)}</div>` : ''}
       ${active && ui.finishing ? finishHtml(active) : ''}
       <div class="lv-bar">${active ? `<div id="lvRest" class="lv-rest"></div><button type="button" class="lv-primary ${ui.finishing ? 'sub' : ''}" data-act="finish">${ui.finishing ? '入力に戻る' : '終了する'}</button>` : `<div class="lv-bar-status small" data-lv-status role="status" aria-live="polite">${statusText()}</div><button type="button" class="lv-primary" data-act="start">このメニューで開始</button>`}</div>`;
-    if (active) { showNext(active); tick = setInterval(() => { renderElapsed(active); renderRest(); }, 1000); renderElapsed(active); renderRest(); renderSaveState(active); }
+    if (active) { renderProgress(active); tick = setInterval(() => { renderElapsed(active); renderRest(); }, 1000); renderElapsed(active); renderRest(); renderSaveState(active); }
   }
   function finishHtml(s) {
     const incomplete = s.exercises.reduce((a, e) => a + e.sets.filter(x => !x.done).length, 0);
@@ -575,6 +690,7 @@ ${ui.editMode ? `<div class="lv-mini-actions"><button type="button" data-act="ad
   function renderElapsed(s) { const el = $('lvElapsed'); if (el) el.textContent = `${Math.floor((Math.max(0,Date.now() - Date.parse(s.startedAt) - (s.pausedMs || 0))) / 60000)}分`; }
   function renderProgress(s) {
     const done = s.exercises.reduce((a, e) => a + e.sets.filter(x => x.done).length, 0), total = s.exercises.reduce((a, e) => a + e.sets.length, 0);
+    if ($('stLoad')) $('stLoad').textContent=kgText(volumeOf(s.exercises.flatMap(e=>e.sets.filter(x=>x.done&&x.type==='main'))))+' 本セット';
     showNext(s);
     if ($('lvCount')) $('lvCount').textContent = `${done}/${total}`;
     if ($('lvBar')) $('lvBar').style.width = `${total ? Math.round(done / total * 100) : 0}%`;
@@ -1136,6 +1252,8 @@ ${ui.editMode ? `<div class="lv-mini-actions"><button type="button" data-act="ad
         break;
       }
       case 'jump': (document.querySelector('#trainRoot tr.lv-current') || $('lvFocus'))?.scrollIntoView({block:'center'}); break;
+      case 'studio': if(v==='stats')progressSheet();else if(v==='map')recoverySheet();else routines();break;
+      case 'effort': effortSheet(ei,si);break;
       case 'quickadd': chooseExercise(-1); break;
       case 'chooseSwap': chooseExercise(ei); break;
       case 'report': {
@@ -1173,7 +1291,7 @@ ${ui.editMode ? `<div class="lv-mini-actions"><button type="button" data-act="ad
         break;
       }
       case 'editmode': ui.editMode = !ui.editMode; renderAll(); break;
-      case 'settype': edit((t) => { const x = t.exercises[ei].sets[si]; x.type = x.type === 'warmup' ? 'main' : 'warmup'; }); break;
+      case 'settype': edit((t) => { const x = t.exercises[ei].sets[si]; x.type = x.type === 'warmup' ? 'main' : 'warmup'; x.style=null; }); break;
       case 'addwarm': edit((t, live) => { const e = t.exercises[ei]; const first = e.sets.find(x => x.type === 'main'); const at = e.sets.filter(x => x.type === 'warmup').length; e.sets.splice(at, 0, blankSet(live, 'warmup', first && first.weight ? Math.round(first.weight * 0.6 / 5) * 5 || null : null, 10)); }); break;
       case 'addmain': edit((t, live) => { const e = t.exercises[ei]; const last = [...e.sets].reverse().find(x => x.type === 'main') || {}; e.sets.push(blankSet(live, 'main', last.weight ?? null, last.reps ?? 10)); }); break;
       case 'delset': edit((t) => { const e = t.exercises[ei]; const idx = [...e.sets.keys()].reverse().find(i => !e.sets[i].done); if (idx !== undefined) e.sets.splice(idx, 1); else toast('完了済みのセットは削除できません（チェックを外してから削除）'); }); break;
@@ -1202,6 +1320,7 @@ ${ui.editMode ? `<div class="lv-mini-actions"><button type="button" data-act="ad
       case 'sgskip': { const p = ui.plan; if (!p) break; const key = `${today()}|${p.store}|${p.part}`; writeCoach(c => { c.suggestSkip = c.suggestSkip || {}; c.suggestSkip[key] = [...new Set([...(c.suggestSkip[key] || []), v])]; Object.keys(c.suggestSkip).filter(k => !k.startsWith(today())).forEach(k => delete c.suggestSkip[k]); }); renderAll(); break; }
       case 'restedit': { const cur = (readActive() || ui.plan).exercises[ei]; const sec = prompt('この種目のレスト（秒）', cur.restSec); if (sec && +sec > 0) edit((t) => { t.exercises[ei].restSec = Math.min(600, Math.round(+sec)); }); break; }
       case 'restpause': { const r = readRest(); if (!r) break; if (r.pausedLeft != null) { r.endAt = Date.now() + r.pausedLeft * 1000; r.pausedLeft = null; } else r.pausedLeft = restLeft(r); localStorage.setItem(restKey(), JSON.stringify(r)); renderRest(); break; }
+      case 'restminus': { const r=readRest();if(!r)break;if(restLeft(r)<=30){stopRest();break} if(r.pausedLeft!=null) r.pausedLeft-=30;else r.endAt-=30000;localStorage.setItem(restKey(),JSON.stringify(r));renderRest();break; }
       case 'restplus': { const r = readRest(); if (!r) break; if (r.pausedLeft != null) r.pausedLeft += 30; else r.endAt += 30000; localStorage.setItem(restKey(), JSON.stringify(r)); renderRest(); break; }
       case 'restskip': stopRest(); break;
       case 'finish': ui.finishing = !ui.finishing; renderAll(); if (ui.finishing && $('lvFinish')) $('lvFinish').scrollIntoView({ block: 'start' }); break;
