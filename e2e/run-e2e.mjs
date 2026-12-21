@@ -619,6 +619,36 @@ cloud.diet_records.clear(); cloud.diet_profiles.clear(); ai.calls.length=0; seed
   await context.close();
 }
 
+{
+  cloud.diet_records.clear(); cloud.diet_profiles.clear(); ai.mode="ok"; seedCloud();
+  const {page,context}=await newDevice();
+  await page.emulateMedia({colorScheme:'dark'});
+  await page.goto(BASE); await ready(page);
+  await page.click('[data-act=part][data-v=arms]');
+  await page.waitForTimeout(2000);
+  for(const view of ['stats','map','list']){
+    await page.click('[data-act=studio][data-v='+view+']');
+    const sheet=page.locator('dialog.studio[open]');
+    check(view+'の表示',await sheet.evaluate(d=>d.scrollWidth<=d.clientWidth+1));
+    await page.screenshot({path:join(OUT,view+'.png'),scale:'css'});
+    if(view==='stats') await page.click('[data-day="0"]');
+    if(view==='list'){
+      page._promptAnswer='腕テスト';
+      await page.click('[data-save]');
+      await page.click('dialog[open] [data-index="0"]');
+      await page.click('[data-use]');
+    }else await page.click('dialog[open] [data-close]');
+  }
+  await page.click('#trainRoot [data-act=start]');
+  await page.locator('[data-act=effort]').first().click({timeout:4000});
+  await page.click('[data-rpe="8"]');
+  await page.screenshot({path:join(OUT,'effort.png'),scale:'css'});
+  await page.click('[data-commit]');
+  await page.reload(); await ready(page);
+  check('再起動後も強度が残る',(await page.locator('[data-act=effort]').first().innerText()).includes('RPE 8'));
+  await context.close();
+}
+
 await browser.close(); if (server) server.close();
 writeFileSync(join(OUT, 'timings.json'), JSON.stringify(timings, null, 2));
 console.log('timings(ms):', JSON.stringify(timings));

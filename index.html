@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>AI Life Navi v25.8 筋トレ専用AIコーチ</title>
+<title>AI Life Navi v25.9 筋トレ専用AIコーチ</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#007AFF">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -482,12 +482,32 @@ body.lv #lvToast{top:calc(8px + env(safe-area-inset-top));bottom:auto;pointer-ev
 .route-line{font-size:15px;font-weight:700;line-height:1.65;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 @media(prefers-color-scheme:dark){body.lv{--bg:#090e18;--card:#141e2e;--line:#27344a;--muted:#b0bfd5}#trainRoot .lv-coach div{color:#b9cff0}}
 </style>
+<style>
+.studio-menu,.st-types,.st-chart,.st-body,.st-row,dialog.studio header{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.studio-menu{margin:12px 0}.studio-menu button,dialog.studio button{border:1px solid #8392ad35;background:#8096bf12;color:inherit;border-radius:14px;min-height:44px;padding:8px;font:inherit;font-weight:650;cursor:pointer}
+.studio-menu button{flex:1;font-size:clamp(11px,3.2vw,14px);padding:8px 2px}.studio-menu i{display:block;color:#428aff;font:700 24px system-ui}
+dialog.studio{box-sizing:border-box;position:fixed;inset:auto 0 0;margin:auto;width:min(100%,510px);max-width:100%;max-height:86dvh;border:0;border-radius:26px 26px 0 0;background:#f9fbff;color:#152039;padding:20px 18px calc(22px + env(safe-area-inset-bottom));font-size:15px;overscroll-behavior:contain}
+dialog.studio::backdrop{background:#04091b88;backdrop-filter:blur(5px)}
+dialog.studio header{background:none;color:inherit;position:static;padding:0 0 14px;font-size:19px;box-shadow:none}
+dialog.studio header button{width:44px;font-size:24px}
+dialog.studio button{width:auto}dialog.studio .solid,dialog.studio button[aria-pressed=true]{background:#1763ed;color:white}
+dialog.studio .solid,dialog.studio .st-card{width:100%;margin:12px 0;display:block}
+dialog.studio .st-card{text-align:left;padding:16px;background:linear-gradient(115deg,#14274d,#225cba);color:white}
+.st-card small{display:block;margin-top:7px;color:#c9dfff}.st-row{padding:12px 0;border-bottom:1px solid #849abb40}.st-row span{white-space:nowrap}
+dialog.studio p{opacity:.8;font-size:14px;margin:16px 0}dialog.studio a{display:inline-block;padding:10px 0;color:#498af5}
+dialog.studio .st-types button{flex:1;padding:5px 1px;font-size:14px}.st-types{margin-bottom:10px}
+.st-chart{align-items:flex-end;margin:20px 0}dialog.studio .st-chart button{flex:1;padding:6px 0;background:none;border:none}
+.st-chart span{display:block;border-radius:7px;background:linear-gradient(#56cefa,#275ef8);margin:0 4px 8px}
+.st-body{justify-content:space-evenly;padding:16px;border-radius:18px;background:#8096bf13}
+#stLoad{font-size:13px;font-weight:700;color:#448dff}.lv-ex .lv-type small{display:block;font-size:10px}
+@media(prefers-color-scheme:dark){dialog.studio{background:#121b2c;color:#f4f8ff}}
+</style>
 </head>
 <body class="lv" data-record-focus="daily">
 <div id="updateNotice" class="updateNotice" role="status" aria-live="polite"><span>新しい版を利用できます</span><button type="button" onclick="location.reload()">更新する</button></div>
 
 <header class="app-header">
-  <div class="version-pill">v25.8 筋トレ専用AIコーチ</div>
+  <div class="version-pill">v25.9 筋トレ専用AIコーチ</div>
   <h1 id="appTitle">AI Diet</h1>
   <p id="appSubhead" class="subhead">自分の目標に合わせて記録・評価</p>
 </header>
@@ -947,7 +967,7 @@ if('serviceWorker' in navigator){
   }).catch(()=>{});
 }
 const $=id=>document.getElementById(id);
-const APP_VERSION='25.8';
+const APP_VERSION='25.9';
 const APP_PUBLIC_URL='https://sdash0620avela-dot.github.io/shin-diet/';
 const AI_CONSENT_VERSION='1';
 async function fetchWithTimeout(url,options={},timeoutMs=60000){
