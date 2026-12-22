@@ -409,28 +409,138 @@
       return {date,rows,sets,kg:volumeOf(sets)};
     });
     const days=week(start),prev=week(start-7*day),max=Math.max(1,...days.map(d=>d.kg));
+    const time=arr=>arr.flatMap(d=>d.rows).reduce((v,r)=>v+(Number(r.minutes)||0),0);
+    const meter=(label,val,max)=>'<p>'+label+'</p><div class="st-meter"><i style="width:'+Math.min(100,val*100/Math.max(1,max))+'%"></i></div>';
+    const setsOf=arr=>arr.flatMap(d=>d.sets).length;
+    const personal=Number(coach().weeklyTarget)||0;
+    const goal=(personal?meter('本セット '+setsOf(days)+' / 目標 '+personal+'本',setsOf(days),personal):'')+'<button data-goal>'+(personal?'週間目標を変更':'週間目標を設定')+'</button>';
+    const duration=goal+meter('選択週 '+time(days)+'分',time(days),Math.max(time(days),time(prev)))+meter('前週 '+time(prev)+'分',time(prev),Math.max(time(days),time(prev)));
     const sum=a=>a.reduce((v,d)=>v+d.kg,0),delta=sum(days)-sum(prev);
     sheet('週間ボリューム','<div class="st-row"><button data-shift="1">‹ 前週</button>'+md(days[0].date)+' – '+md(days[6].date)+'<button data-shift="-1" '+(!offset?'disabled':'')+'>翌週 ›</button></div><h2>'+kgText(sum(days))+'</h2>'+
       '<p>前週合計との差　'+(delta>0?'+':'')+kgText(delta)+'　／　本セット '+days.flatMap(d=>d.sets).length+'本</p>'+
-      '<div class="st-chart">'+days.map((d,i)=>'<button data-day="'+i+'"><span style="height:'+Math.max(2,110*d.kg/max)+'px;opacity:'+(d.kg?1:.2)+'"></span>'+'月火水木金土日'[i]+'</button>').join('')+'</div><div id="stDay">曜日をタップして記録を見る</div><p>本セットの記録重量 × 回数。片手・片側は記録値のまま。自重と重量未入力は重量集計から除外。</p>',(b,d)=>{
+      '<div class="st-chart">'+days.map((d,i)=>'<button data-day="'+i+'"><span style="height:'+Math.max(2,110*d.kg/max)+'px;opacity:'+(d.kg?1:.2)+'"></span>'+'月火水木金土日'[i]+'</button>').join('')+'</div><div id="stDay">曜日をタップして記録を見る</div>'+duration+'<p>本セットの記録重量 × 回数。片手・片側は記録値のまま。自重と重量未入力は重量集計から除外。</p>',(b,d)=>{
+        if(b.hasAttribute('data-goal')){
+          const val=prompt('1週間の本セット目標（0で解除）',String(personal));
+          if(val===null||!/^\d{1,3}$/.test(val))return;
+          writeCoach(c=>{c.weeklyTarget=Number(val)});d.close();progressSheet(offset);return;
+        }
         if(b.dataset.shift){d.close();progressSheet(offset+Number(b.dataset.shift));return}
         const x=days[b.dataset.day];
         d.querySelector('#stDay').textContent=md(x.date)+'　'+(x.rows.map(r=>E.PARTS[r.part]).join('・')||'記録なし')+'　'+kgText(x.kg)+'　'+x.sets.length+'本';
       });
   }
-  function recoverySheet(){
-    const sessions=analysis().sessions,now=Date.parse(today());
-    const data=Object.entries(E.PARTS).map(([key,label])=>{
-      const logs=sessions.filter(s=>s.part===key&&s.date<=today()&&s.exercises.some(e=>e.sets.some(x=>x.type==='main')));
-      const last=logs.at(-1),gap=last?(now-Date.parse(last.date))/86400000:null;
-      return {key,label,gap,count:last?.exercises.flatMap(e=>e.sets.filter(x=>x.type==='main')).length,color:gap==null?'#828da1':gap===0?'#fa6679':gap===1?'#ffae52':'#36b9aa'};
+  const DAY=86400000;
+  const palette={chest:'#ff726c',back:'#498aff',shoulders:'#ae83ff',legs:'#f7a53b',arms:'#17bd99'};
+  function cycle(){
+    const {c,a}=defaults(),now=today(),start=Date.parse(now),log=a.sessions.filter(s=>s.date<=now);
+    const order=(Array.isArray(c.profile.rotation)?c.profile.rotation:Object.keys(E.PARTS)).filter(k=>E.PARTS[k]);
+    if(!order.length)order.push(...Object.keys(E.PARTS));
+    let part=E.recommendPart(a,c.profile,now);
+    const trained=new Set(log.map(s=>s.date));
+    return Array.from({length:28},(_,i)=>{
+      const date=new Date(start+i*DAY).toISOString().slice(0,10);
+      const done=log.filter(s=>s.date===date);
+      const past=Array.from({length:6},(_,j)=>new Date(start+(i-j-1)*DAY).toISOString().slice(0,10));
+      const choice=c.calendar?.[date];
+      const rest=!done.length&&(choice==='off'||(!choice&&past.every(d=>trained.has(d))));
+      const key=done.at(-1)?.part||(rest?'':i===0&&ui.part?ui.part:part);
+      if(!done.length&&key){trained.add(date);part=order[(order.indexOf(key)+1)%order.length]}
+      return {date,key,done,rest};
     });
-    const shape=(key,path)=>'<path fill="'+data.find(x=>x.key===key).color+'" d="'+path+'"/>';
-    const side=back=>shape('shoulders','M37 28Q12 25 12 50L24 48Z')+shape('arms','M12 52L24 50 16 82 5 102 0 99Z')+
-      (back?shape('back','M49 26L36 30 25 51 39 84 49 70Z'):shape('chest','M49 33L36 31 26 50 31 59 49 55Z'))+
-      shape('legs','M34 93L49 99 46 141 33 142 28 116ZM33 146L45 145 41 184 33 185 30 162Z');
-    const body=back=>'<svg viewBox="0 0 100 190" width="112" role="img" aria-label="'+(back?'背面':'正面')+'"><g fill="#8896ab55"><ellipse cx="50" cy="14" rx="11" ry="14"/><path d="M36 28H64L74 52 65 93 50 102 35 93 26 52Z"/></g>'+side(back)+'<g transform="translate(100 0) scale(-1 1)">'+side(back)+'</g></svg>';
-    sheet('回復チェック','<p>最後に本セットを行った日</p><div class="st-body">'+body(false)+body(true)+'</div>'+data.map(x=>'<div class="st-row"><b style="border-left:5px solid '+x.color+';padding-left:12px">'+h(x.label)+'</b><span>'+(x.gap==null?'記録なし':(x.gap===0?'今日':x.gap+'日前')+'　'+x.count+'本')+'</span></div>').join('')+'<p>記録した主な部位ごとの経過日数です。補助筋や実際の回復度は測定していません。</p>');
+  }
+  function dashboard(){
+    const days=cycle(),first=days[0],part=ui.part||first.key;
+    const sessions=analysis().sessions;
+    const start=Date.parse(today())-((new Date(today()).getUTCDay()+6)%7)*DAY;
+    const week=n=>sessions.filter(s=>Date.parse(s.date)>=start-n*7*DAY&&Date.parse(s.date)<start+(1-n)*7*DAY);
+    const min=w=>w.reduce((v,s)=>v+(Number(s.minutes)||0),0);
+    const minutes=min(week(0)),prior=min(week(1));
+    const label=first.done.length?'今日の記録を見る':first.rest?'休養日を変更':'今日の'+E.PARTS[part]+'メニューを見る';
+    return '<div class="nova">'+weekStrip(sessions)+'<button class="nova-go" data-act="'+(first.done.length?'todayLog':first.rest?'calendar':'prepareToday')+'" data-v="'+h(part)+'">'+label+'　→</button>'+
+      '<button class="nova-link" data-act="calendar">4週間プラン　›</button>'+
+      '<div class="nova-days">'+days.slice(0,7).map((d,i)=>'<button data-act="calendar" data-v="'+i+'" style="--tone:'+(palette[d.key]||'#9aa9c3')+'"><small>'+(i?Number(d.date.slice(-2)):'今日')+'</small><b>'+(d.done.length?'✓':E.PARTS[d.key]||'休')+'</b></button>').join('')+'</div>'+
+      '<button class="nova-link" data-act="studio" data-v="stats">今週 '+minutes+' 分　<span>前週 '+prior+' 分　›</span></button></div>';
+  }
+  function calendar(index=0){
+    const days=cycle(),d=days[index]||days[0],week=Math.floor(index/7),cfg=defaults();
+    const p=d.rest||d.done.length?null:!index&&ui.plan?ui.plan:E.planSession({store:cfg.store,part:d.key,analysis:cfg.a,prefs:cfg.c.prefs,profile:cfg.c.profile,ratings:cfg.c.ratings,minutes:cfg.minutes,today:d.date,pain:index?'':ui.pain,fatigue:index?2:ui.fatigue});
+    const xs=d.done.length?d.done.flatMap(s=>s.exercises):p?.exercises||[];
+    const nav=(i,t,on)=>'<button data-jump="'+i+'" aria-pressed="'+on+'">'+t+'</button>';
+    sheet('4週間プラン','<div class="st-types">'+[0,1,2,3].map(i=>nav(i*7,i+1+'週目',i===week)).join('')+'</div>'+
+      '<div class="nova-days">'+days.slice(week*7,week*7+7).map((x,j)=>nav(week*7+j,'<small>'+Number(x.date.slice(-2))+'</small><b>'+(x.done.length?'✓':E.PARTS[x.key]||'休')+'</b>',x===d)).join('')+'</div>'+
+      '<h3>'+md(d.date)+' ・ '+(d.done.length?'実施済み '+d.done.map(s=>E.PARTS[s.part]).join(' / '):d.rest?'休養日':E.PARTS[d.key]+'　'+h(E.storeLabel(cfg.store)))+'</h3>'+
+      (d.done.length?'':d.rest?'<p>分割順は次のトレーニング日に繰り越します。</p>':'<p>現在の履歴による予定。実績と当日の条件で更新します。</p>')+
+      xs.map((e,i)=>'<button class="nova-ex" data-info="'+i+'">'+icon(e.name)+'<span>'+h(e.name)+'<small>'+e.sets.length+'セット　'+h(e.sets.filter(x=>x.type==='main').map(x=>(x.weight==null?e.equip==='bodyweight'?'自重':'未定':x.weight+'kg')+'×'+x.reps).join(' / '))+'</small></span></button>').join('')+
+      (d.done.length?'':(!index&&!d.rest?'<button class="solid" data-today>今日のメニューに進む</button>':'')+'<button data-off>'+(d.rest?'トレーニング日に変更':'この日を休みにする')+'</button>'),(b,dlg)=>{
+        if(b.dataset.info!=null){guide(xs[+b.dataset.info].name);return}
+        dlg.close();
+        if(b.dataset.jump!=null){calendar(+b.dataset.jump);return}
+        if(d.date!==cycle()[index].date||readActive())return;
+        if(b.hasAttribute('data-today')){$('trainRoot').querySelector('[data-act=part][data-v="'+d.key+'"]')?.click();return}
+        writeCoach(c=>{c.calendar={...c.calendar,[d.date]:d.rest?'on':'off'}});
+        renderAll();calendar(index);
+      });
+  }
+  const motions=[
+    [/プルダウン|懸垂|チンニング/,'上から引く','肩をすくめず、肘を下へ引きます。','M12 11H52M30 29L17 21 17 11M34 29L47 21 47 11'],
+    [/ローイング|ロウ|ロー$|ロー（/,'水平に引く','上体を振らずに肘を後ろへ。戻すときもゆっくり。','M29 28L19 36 40 33H59M32 42H48L51 56'],
+    [/レッグカール/,'膝を曲げる','膝とマシンの回転軸を合わせ、腰を浮かせずに曲げます。','M30 40H47L39 56M35 56H44'],
+    [/レッグエクステンション|レッグプレス|スクワット/,'膝を伸ばす','膝とつま先の向きを揃え、反動を使わずに戻します。','M29 40H42L54 27M49 21L60 32'],
+    [/カール/,'肘を曲げる','上体を振らず、肘を軸に曲げます。','M29 28L21 40 13 25M8 25H18M34 28L43 40 51 25M46 25H56'],
+    [/プレスダウン|トライセプス|三頭|JM|オーバーヘッド.*EX/,'肘を伸ばす','肘の位置を安定させ、反動を使わずに伸ばします。','M28 28L20 36 18 47M36 28L44 36 46 47M15 47H49'],
+    [/レイズ|フライ|ペック/,'腕を開く・閉じる','肩をすくめず、肘の角度を大きく変えずに動かします。','M28 28L16 30 6 26M36 28L48 30 58 26'],
+    [/ショルダープレス|ミリタリー/,'上へ押す','腰を反らさず、痛みのない範囲で押します。','M28 28L13 28 13 15M36 28L51 28 51 15M8 15H18M46 15H56'],
+    [/プレス|ベンチ/,'押す動作','手首を反らしすぎず、左右を揃えて押します。','M28 28L14 33 14 21M36 28L50 33 50 21M7 21H57']
+  ];
+  const motion=n=>motions.find(m=>m[0].test(n))||[null,'基本の確認','反動を使わず、戻す動作もコントロールします。','M28 28L17 42M36 28L47 42'];
+  function icon(n){
+    return '<svg class="nova-icon" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="32" r="31" fill="#457cf0" opacity=".13"/><circle cx="32" cy="19" r="5" fill="currentColor"/><g fill="none" stroke-linecap="round" stroke-linejoin="round"><path stroke="currentColor" stroke-width="5" d="M32 29V41L24 55M32 41L40 55"/><path stroke="#518dfd" stroke-width="3.5" d="'+motion(n)[3]+'"/></g></svg>';
+  }
+  function guide(name){
+    const [,title,cue]=motion(name);
+    sheet(name,'<div class="nova-guide">'+icon(name)+'<b>'+title+'</b></div><p>'+cue+'</p><p>息を止めず、痛みが出たら中止してください。</p><a href="'+h(E.formVideoUrl(name))+'" target="_blank" rel="noopener">▶ この種目の動画を検索</a><p>図は動作分類のアイコンです。</p>');
+  }
+  function recoverySheet(){
+    const logs=analysis().sessions.filter(s=>s.date<=today());
+    const muscles=[
+      ['胸',/チェスト|ペック|ベンチプレス|インクライン.*プレス|ダンベルフライ|ケーブルクロス/],
+      ['肩',/ショルダー|レイズ|リアデルト|フェイスプル/],
+      ['僧帽筋',/シュラッグ|アップライトロー/],
+      ['背中',/プルダウン|懸垂|チンニング|プルオーバー|ローイング|ロウ|ロー$|ロー（/],
+      ['二頭筋',/^(?!.*(?:レッグ|リスト|リバース)).*カール/],
+      ['三頭筋',/トライセプス|プレスダウン|ディップス|JM|オーバーヘッド.*EX/],
+      ['前腕',/リストカール|リバース.*カール/],
+      ['腹筋',/クランチ|レッグレイズ|プランク|アブローラー/],
+      ['前もも',/レッグプレス|スクワット|レッグエクステンション|ランジ/],
+      ['裏もも',/レッグカール|ルーマニアン/],
+      ['内転筋',/アダクション|内転|インナーサイ/],
+      ['臀部',/ヒップスラスト|アブダクション|グルート|キックバック.*ヒップ/],
+      ['ふくらはぎ',/カーフ/]
+    ];
+    const rows=muscles.map(([label,re])=>{
+      const dates=new Map();
+      for(const s of logs){
+        const count=s.exercises.filter(e=>re.test(e.name)&&!(label==='肩'&&/レッグレイズ/.test(e.name))).flatMap(e=>e.sets.filter(x=>x.type==='main')).length;
+        if(count)dates.set(s.date,count+(dates.get(s.date)||0));
+      }
+      const ds=[...dates.keys()].sort().slice(-6),last=ds.at(-1);
+      const days=last?(Date.parse(today())-Date.parse(last))/DAY:null;
+      const intervals=ds.slice(1).map((v,i)=>(Date.parse(v)-Date.parse(ds[i]))/DAY).sort((a,b)=>a-b);
+      const mid=Math.floor(intervals.length/2),interval=intervals.length>=3?(intervals[mid]+intervals[Math.floor((intervals.length-1)/2)])/2:null;
+      return {label,days,count:dates.get(last),interval,color:days==null?'#9aa7ba55':days===0?'#ff6676':days===1?'#fca448':'#18bb99'};
+    });
+    const patch=(i,path)=>'<path stroke="#13233b" stroke-width=".45" fill="'+rows[i].color+'" d="'+path+'"/>';
+    function body(back){
+      const half=patch(2,'M49 24L43 23Q41 28 31 30L49 34Z')+patch(1,'M31 30Q20 30 20 45Q28 43 35 33Z')+
+        patch(back?5:4,'M20 46Q12 57 13 65Q22 63 26 44Z')+patch(6,'M13 66L2 87Q9 87 18 66Z')+
+        (back?patch(3,'M49 35L36 33 28 44 38 73 48 62Z')+patch(11,'M48 72L36 74Q27 84 32 95L48 93Z'):
+        patch(0,'M49 36Q37 30 34 36L28 47Q42 56 49 48Z')+patch(7,'M49 51H40L41 60H49ZM49 61H41L42 70H49ZM49 71H42L49 83Z'))+
+        patch(back?9:8,'M32 95Q25 109 33 132Q43 128 42 102Z')+patch(10,'M48 95L43 101 44 121 49 101Z')+
+        patch(12,'M34 137Q29 149 37 168L42 163 44 137Z');
+      return '<svg viewBox="0 0 100 184" width="125" role="img" aria-label="'+(back?'背面':'正面')+'"><g fill="#8597b54a"><ellipse cx="50" cy="13" rx="10" ry="13"/><path d="M42 23H58L73 39 62 70 71 97 64 179H55L50 105 45 179H36L29 97 38 70 27 39Z"/></g>'+half+'<g transform="translate(100 0) scale(-1 1)">'+half+'</g></svg>';
+    }
+    sheet('回復チェック','<p>主な対象筋を種目名から推定　・　本セットのみ</p><div class="st-body">'+body(false)+body(true)+'</div><p>赤は今日、橙は昨日、緑は2日以上前、灰は記録なし。％は普段の間隔に対する経過の割合で、筋肉の回復率ではありません。</p>'+
+      rows.map(r=>'<div class="st-row"><b style="padding-left:8px;border-left:4px solid '+r.color+'">'+r.label+'</b><span>'+(r.days==null?'記録なし':(r.days?r.days+'日前':'今日')+' ・ '+r.count+'本'+(r.interval?'　'+Math.round(100*r.days/r.interval)+'%':''))+'</span></div>').join('')+'<p>直近最大6日分の実施日から間隔の中央値を計算。4日分未満は％を表示しません。</p>');
   }
   function routines(){
     const store=ui.store,all=coach().myFlows||[], saved=all.filter(x=>x.store===store);
@@ -486,11 +596,14 @@
       const out=d.querySelector('#stNext');
       out.textContent=next?'次の本セット予定　'+wLabel(next.weight,e.equip)+' × '+next.reps+'回':'次の本セットなし';
       suggested=null;
-      if(next&&x.done&&kind!=='warmup'&&x.weight===next.weight&&x.reps>1&&next.reps>=x.reps&&(rpe===10||kind==='failure')){
-        suggested=x.reps-1;
+      if(next&&x.done&&kind==='main'&&rpe!=null&&rpe<=7&&(x.weight>0||e.equip==='bodyweight')&&x.weight===next.weight&&x.reps>=next.reps&&x.reps>=x.plannedReps&&x.plannedReps>0&&x.reps<15&&!s.pain&&!ui.pain&&Number(s.fatigue||ui.fatigue)<4&&!/ベンチ|スミス/.test(e.name)&&next.reps===x.reps){
+        suggested=x.reps+1;
+      }
+      if(next&&x.done&&kind!=='warmup'&&x.weight===next.weight&&x.reps>1&&next.reps>=x.reps&&(rpe>=9||kind==='failure'))suggested=x.reps-1;
+      if(suggested!=null){
         const apply=document.createElement('button');
         apply.dataset.apply='';apply.className='solid';
-        apply.textContent='限界に達したので次を同重量で'+suggested+'回に変更';
+        apply.textContent=(suggested>x.reps?'余裕あり ・ 次を同重量で':'高強度 ・ 次を同重量で')+suggested+'回に変更';
         out.append(apply);
       }
     }update();
@@ -508,7 +621,7 @@
       date.setUTCDate(date.getUTCDate()+1);
       return `<span class="${iso===today()?'current':''} ${records.length?'trained':''}">${day}<b>${label}</b></span>`;
     });
-    return `<div class="week-title">今週の記録 <b>${count} 回　/　本セット ${sets}</b></div><div class="week-strip">${days.join('')}</div>`;
+    return `<details><summary class="week-title">今週の記録 ▾ <b>${count} 回　/　本セット ${sets}</b></summary><div class="week-strip">${days.join('')}</div></details>`;
   }
   function routeSummary(p) {
     const groups=[];
@@ -535,13 +648,13 @@
     if (!ui.plan) resolvePlan();
     const now = new Date(), dateText = `${now.getMonth() + 1}月${now.getDate()}日（${'日月火水木金土'[now.getDay()]}）`;
     if (!ui.part) {
-      box.innerHTML=`<div class="lv-eyebrow">${dateText}</div><div class="lv-title">今日の筋トレを作る</div>${weekStrip(analysis().sessions)}`;
+      box.innerHTML=`<div class="lv-eyebrow">${dateText}</div><div class="lv-title">今日の筋トレを作る</div>${dashboard()}`;
       return;
     }
     const a = analysis(), lastPart = [...a.sessions].reverse().find(s => s.part === ui.part);
     box.innerHTML = `<div class="lv-eyebrow">${dateText}</div><div class="lv-title">今日は${h(E.PARTS[ui.part])}トレ</div>
       ${ui.plan?`<div class="run-summary"><span>${ui.plan.exercises.length} 種目</span><span>${ui.plan.exercises.reduce((n,e)=>n+e.sets.length,0)} セット</span><span>約 ${E.planStats(ui.plan,ui.minutes).est} 分</span></div>`:''}
-      <div class="lv-muted">${lastPart ? `前回：${md(lastPart.date)}｜${h(lastPart.store ? E.storeLabel(lastPart.store) : '店舗未記録')}${lastPart.minutes ? `｜${lastPart.minutes}分` : ''}` : 'この部位の記録はまだありません'}</div>${weekStrip(a.sessions)}`;
+      <div class="lv-muted">${lastPart ? `前回：${md(lastPart.date)}｜${h(lastPart.store ? E.storeLabel(lastPart.store) : '店舗未記録')}${lastPart.minutes ? `｜${lastPart.minutes}分` : ''}` : 'この部位の記録はまだありません'}</div>${dashboard()}`;
   }
 
   /* ---------- 共通のセット単位コンポーネント（開始前＝確認・編集、開始後＝実行） ---------- */
@@ -608,7 +721,7 @@
   function exerciseCard(e, ei, live) {
     const all = live && e.sets.length && e.sets.every(x => x.done), collapsed = live && (e.collapsed ?? all) && !ui.editMode;
     let w = 0, m = 0;
-    const head = `<div class="lv-ex-head"><button type="button" class="lv-ex-title" data-act="toggleex">${['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩', '⑪', '⑫'][ei] || ei + 1} ${h(e.name)}${all ? ' ✓' : ''}</button><span class="lv-muted small">${h(E.EQUIP[e.equip] ? E.EQUIP[e.equip].label : '')}</span></div>`;
+    const head = `<div class="lv-ex-head"><button type="button" class="nova-art" data-act="guide" data-v="${h(e.name)}" aria-label="フォーム解説">${icon(e.name)}</button><button type="button" class="lv-ex-title" data-act="toggleex">${['①', '②', '③', '④', '⑤', '⑥', '⑦', '⑧', '⑨', '⑩', '⑪', '⑫'][ei] || ei + 1} ${h(e.name)}${all ? ' ✓' : ''}</button><span class="lv-muted small">${h(E.EQUIP[e.equip] ? E.EQUIP[e.equip].label : '')}</span></div>`;
     if (collapsed) return `<section class="lv-ex done" data-ei="${ei}">${head}<div class="lv-muted small">${e.sets.filter(x => x.done).map(x => `${wLabel(x.weight, e.equip)}×${x.reps}`).join('、')}</div></section>`;
     return `<section class="lv-ex ${all ? 'done' : ''}" data-ei="${ei}">${head}
       ${(() => {
@@ -1252,6 +1365,10 @@ ${ui.editMode ? `<div class="lv-mini-actions"><button type="button" data-act="ad
         break;
       }
       case 'jump': (document.querySelector('#trainRoot tr.lv-current') || $('lvFocus'))?.scrollIntoView({block:'center'}); break;
+      case 'prepareToday': $('trainRoot').querySelector('[data-act=part][data-v="'+v+'"]')?.click();break;
+      case 'todayLog': openTab('history'); break;
+      case 'calendar': calendar(Number(v)||0);break;
+      case 'guide': guide(v);break;
       case 'studio': if(v==='stats')progressSheet();else if(v==='map')recoverySheet();else routines();break;
       case 'effort': effortSheet(ei,si);break;
       case 'quickadd': chooseExercise(-1); break;
