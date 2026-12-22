@@ -626,6 +626,19 @@ cloud.diet_records.clear(); cloud.diet_profiles.clear(); ai.calls.length=0; seed
   await page.goto(BASE); await ready(page);
   await page.click('[data-act=part][data-v=arms]');
   await page.waitForTimeout(2000);
+  await page.click('[data-act=calendar]');
+  await page.click('[data-jump="21"]');
+  check('4週目の予定を表示',await page.locator('dialog[open] [data-jump="27"]').count()===1);
+  await page.screenshot({path:join(OUT,'four-weeks.png'),scale:'css'});
+  await page.click('dialog[open] [data-jump="22"]');
+  const before=await page.locator('dialog[open] h3').innerText();
+  await page.click('dialog[open] [data-off]');
+  check('休養日を切替',before!==await page.locator('dialog[open] h3').innerText());
+  await page.click('dialog[open] [data-close]');
+  await page.click('[data-act=part][data-v=arms]');
+  await page.locator('[data-act=guide]').first().click();
+  check('動作解説を表示',await page.locator('dialog[open] .nova-guide').count()===1);
+  await page.click('dialog[open] [data-close]');
   for(const view of ['stats','map','list']){
     await page.click('[data-act=studio][data-v='+view+']');
     const sheet=page.locator('dialog.studio[open]');

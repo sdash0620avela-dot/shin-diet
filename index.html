@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>AI Life Navi v25.9 筋トレ専用AIコーチ</title>
+<title>AI Life Navi v26.0 筋トレ専用AIコーチ</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#007AFF">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -502,12 +502,28 @@ dialog.studio .st-types button{flex:1;padding:5px 1px;font-size:14px}.st-types{m
 #stLoad{font-size:13px;font-weight:700;color:#448dff}.lv-ex .lv-type small{display:block;font-size:10px}
 @media(prefers-color-scheme:dark){dialog.studio{background:#121b2c;color:#f4f8ff}}
 </style>
+<style>
+#trainHomeCard .nova button,#trainRoot button.nova-art,dialog.studio .nova-days button,dialog.studio button.nova-ex{box-shadow:none;margin:0;background:transparent;border:none;color:inherit;padding:0;min-height:44px}
+#trainHomeCard .nova .nova-go{background:#f4f8ff;color:#113875;border-radius:14px;font-size:16px;font-weight:800;margin-top:10px}
+#trainHomeCard .nova .nova-link{text-align:left;color:#daebff;font-size:14px;display:flex;align-items:center;justify-content:space-between}
+.nova-days{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px}
+#trainHomeCard .nova .nova-days button,dialog.studio .nova-days button{min-width:0;white-space:nowrap;color:inherit;background:#8199c429;border-radius:12px;padding:6px 0;line-height:1.6;font-size:14px}
+.nova-days b,.nova-days small,.nova-ex small{display:block}
+.nova{position:relative;z-index:1}.nova-days b{font-size:12px;white-space:nowrap}.nova .nova-days b{border-bottom:3px solid var(--tone);margin:0 6px;border-radius:2px}
+dialog.studio .nova-days button[aria-pressed=true]{background:#2565ec;color:#fff}
+.nova-icon{width:44px;height:44px;display:block;flex:none}
+#trainRoot button.nova-art{width:44px;flex:none}
+dialog.studio button.nova-ex{display:flex;text-align:left;align-items:center;gap:12px;width:100%;padding:12px 0;border-bottom:1px solid #869ab533}
+.nova-ex small{font-size:12px;opacity:.75;margin-top:5px}
+.nova-guide{display:flex;align-items:center;gap:14px}.nova-guide svg{width:80px;height:80px}
+.st-meter{background:#889db429;height:9px;border-radius:9px;overflow:hidden}.st-meter i{display:block;height:100%;border-radius:9px;background:#498aff}
+</style>
 </head>
 <body class="lv" data-record-focus="daily">
 <div id="updateNotice" class="updateNotice" role="status" aria-live="polite"><span>新しい版を利用できます</span><button type="button" onclick="location.reload()">更新する</button></div>
 
 <header class="app-header">
-  <div class="version-pill">v25.9 筋トレ専用AIコーチ</div>
+  <div class="version-pill">v26.0 筋トレ専用AIコーチ</div>
   <h1 id="appTitle">AI Diet</h1>
   <p id="appSubhead" class="subhead">自分の目標に合わせて記録・評価</p>
 </header>
@@ -967,7 +983,7 @@ if('serviceWorker' in navigator){
   }).catch(()=>{});
 }
 const $=id=>document.getElementById(id);
-const APP_VERSION='25.9';
+const APP_VERSION='26.0';
 const APP_PUBLIC_URL='https://sdash0620avela-dot.github.io/shin-diet/';
 const AI_CONSENT_VERSION='1';
 async function fetchWithTimeout(url,options={},timeoutMs=60000){
