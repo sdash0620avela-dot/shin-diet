@@ -650,3 +650,13 @@ test('腕の動線：塩田はケーブルの間にダンベルをまとめ、�
     assert.deepEqual(E.orderForFlow(ordered,store),ordered);
   }
 });
+
+test('限界の記録は次回の増量を抑え、強度ゼロと未入力を区別',()=>{
+  const sets=[{weight:60,reps:12,rir:0},{weight:60,reps:11,rir:null}];
+  const p=E.progressMain(sets,'チェストプレス',{}, {});
+  assert.deepEqual(p.sets.map(x=>[x.weight,x.reps]),[[60,12],[60,11]]);
+  const a=E.analyze([{date:TODAY,workoutSessions:[{id:'effort',status:'finished',store:'honten',part:'chest',fatigue:4,exercises:[{name:'チェストプレス',sets:sets.map(x=>({...x,type:'main',done:true}))}]}]}],TODAY);
+  const effort=E.aiContext(a,'honten','chest').exerciseStats[0].recentEffort[0];
+  assert.deepEqual(effort.rir,[0,null]);
+  assert.equal(effort.fatigue,4);
+});

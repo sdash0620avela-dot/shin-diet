@@ -355,7 +355,7 @@
       const mains = mainSets(e.sets);
       const top = mains.reduce((best, x) => { const v = e1rm(x.weight, x.reps); return v && (!best || v > best.e1rm) ? { ...x, e1rm: v } : best; }, null);
       (byKey[key] = byKey[key] || { key, store: s.store, name: e.name, equip: e.equip, part: (guessEntry(e.name) || {}).part || s.part, exposures: [] }).exposures.push({
-        date: s.date, store: s.store, sets: e.sets, main: mains, top, rating: e.rating || s.rating || '', legacy: !!e.legacy, sessionPart: s.part
+        date: s.date, store: s.store, sets: e.sets, main: mains, top, fatigue:s.fatigue, pain:s.pain, rating: e.rating || s.rating || '', legacy: !!e.legacy, sessionPart: s.part
       });
     }));
     Object.values(byKey).forEach(stat => {
@@ -470,6 +470,7 @@
     const sets = last.map(s => ({ type: 'main', weight: s.weight, reps: s.reps }));
     if (!sets.length) return { sets, note: '', changes: [] };
     if (opts.hold) return { sets, note: opts.holdReason || '維持', changes: [] };
+    if (last.some(x=>x.rir===0)) return {sets,note:'前回は限界まで実施。今回は増量を保留',changes:[]};
     const weighted = sets.filter(s => s.weight > 0);
     if (!weighted.length) { // 自重：回数で伸ばす
       const ci = sets.reduce((b, x, i) => x.reps && (b < 0 || x.reps < sets[b].reps) ? i : b, -1);
@@ -1089,6 +1090,12 @@
         else if (cutReps && !opts?.allowChange) { fixes.push(`${name}：AIが理由なく回数を下げていたため、最新実績（${stat.last.date.slice(5).replace('-', '/')} ${formatSets(stat.last.main)}）を基準にした回数にしました`); sets = local.sets.map(x => ({ ...x })); }
         else if (local.sets.filter(x => x.type === 'warmup').length > sets.filter(x => x.type === 'warmup').length) sets = [...local.sets.filter(x => x.type === 'warmup').map(x => ({ ...x })), ...sets.filter(x => x.type === 'main')];
       }
+      if (local && stat?.last?.main?.some(x=>x.rir===0) && !opts?.allowChange) {
+        const base=local.sets.filter(x=>x.type==='main');
+        if(sets.filter(x=>x.type==='main').some((x,i)=>!base[i]||x.weight>base[i].weight||x.reps>base[i].reps)){
+          sets=local.sets.map(x=>({...x}));fixes.push(name+'：前回限界のため増量を保留');
+        }
+      }
       const lastEx = stat ? stat.last : null;
       return { id: uid(), name, part: (exactEntry(name) || guessEntry(name) || {}).part || localPlan.part, equip: equipOf(name), restSec: Math.max(30, Math.min(300, firstInt(raw.restSec) || restFor(store, name))),
         reason: (() => { const r = String(raw.reason || '').slice(0, 200), it = lastEx ? planIntent(lastEx.main, sets.filter(x => x.type === 'main'), r) : '';
@@ -1131,6 +1138,7 @@
       exercise: s.name, weightMode: EQUIP[s.equip] ? EQUIP[s.equip].label : s.equip, store: s.key.startsWith('*|') ? '共通' : storeLabel(s.store), sessions: s.count, daysSince: s.daysSince,
       best: s.best ? `${s.best.weight}×${s.best.reps}（${s.best.date}）` : null, first: s.first && s.first.top ? `${s.first.date} ${s.first.top.weight}×${s.first.top.reps}` : null,
       growthPctPerWeek: s.growthPctPerWeek, evidence: (exEvidence(s.name) || {}).text || null, stalled: (() => { try { return stallFor(analysis, store, s.name).stalled; } catch (e) { return false; } })(), latest: { date: s.last.date, store: s.last.store ? storeLabel(s.last.store) : '店舗未記録', sets: formatSets(s.last.sets) },
+      recentEffort:s.exposures.slice(-5).map(x=>({date:x.date,rir:x.main.map(m=>m.rir??null),fatigue:x.fatigue??null,pain:x.pain||{}})),
       older: s.recent.slice(0, -1).map(x => ({ date: x.date, sets: formatSets(x.sets) }))
     }));
     const partHistory = analysis.sessions.filter(s => s.part === part).slice(-5).map(s => ({ date: s.date, store: storeLabel(s.store), minutes: s.minutes, fatigue: s.fatigue, exercises: s.exercises.map(e => `${e.name}：${formatSets(e.sets)}`) }));
