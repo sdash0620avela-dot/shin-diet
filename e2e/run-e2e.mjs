@@ -102,6 +102,30 @@ const seeded = seedCloud();
 {
   const {context,page}=await newDevice();
   await page.goto(BASE); await ready(page);
+  await page.evaluate(()=>{
+    const k='shinDiet:e2e-owner:records',rows=JSON.parse(localStorage.getItem(k)||'[]');
+    for(const i of [8,3]){
+      const date=new Date(Date.now()+9*3600000-i*86400000).toISOString().slice(0,10);
+      rows.push({date,updatedAt:new Date().toISOString(),weight:i===8?105:103,workoutSessions:[{id:'growth'+i,status:'finished',store:'honten',part:'chest',startedAt:date+'T08:00:00Z',finishedAt:date+'T09:00:00Z',exercises:[{name:'チェストプレス',sets:[{type:'main',weight:90,reps:10,done:true}]}]}]});
+    }
+    localStorage.setItem(k,JSON.stringify(rows));
+  });
+  await page.click('[data-act=growth]');
+  await page.click('[data-period="90"]');
+  check('体重減少と同一重量の維持を表示', (await page.locator('dialog[open]').innerText()).includes('減量中も推定筋力を維持'));
+  await page.click('dialog[open] [data-close]');
+  await page.click('#trainRoot [data-act=part][data-v=arms]');
+  await page.click('#trainRoot [data-act=start]');
+  const prior=await activeSession(page);
+  await page.click('[data-act=busy]');
+  const moved=await activeSession(page);
+  check('混雑時の順番変更で内容と開始時刻を保持',prior.exercises[0].name!==moved.exercises[0].name&&prior.startedAt===moved.startedAt&&JSON.stringify(prior.exercises.map(e=>e.name).sort())===JSON.stringify(moved.exercises.map(e=>e.name).sort()));
+  await context.close();
+}
+
+{
+  const {context,page}=await newDevice();
+  await page.goto(BASE); await ready(page);
   await page.click('#trainRoot [data-act="part"][data-v="chest"]');
   await page.click('#trainRoot [data-act="start"]');
   check('開始直後にセット完了が固定バーの上に表示される',await page.evaluate(()=>document.querySelector('[data-act="quickdone"]').getBoundingClientRect().bottom<=document.querySelector('#trainRoot .lv-bar').getBoundingClientRect().top));
