@@ -214,7 +214,12 @@
   function searchKey(s){
     return String(s).normalize('NFKC').toLowerCase().replace(/[ぁ-ゖ]/g,c=>String.fromCharCode(c.charCodeAt(0)+96)).replace(/[・\sー-]/g,'').replace(/db|ダンベル/g,'ダンベル');
   }
-  function exactEntry(name) { const k = clean(String(name ?? '').normalize('NFKC')); if (!k) return null; return SEARCH_CATALOG.find(e => clean(e.name) === k || e.aliases.some(a => clean(a) === k)) || null; }
+  const manual=new Map(), byKey=new Map();
+  for(const e of SEARCH_CATALOG)for(const v of [e.name,...e.aliases]){
+    const k=clean(v.normalize('NFKC')); if(!byKey.has(k))byKey.set(k,e);
+  }
+  function registerManual(e){manual.set(clean(e.name.normalize('NFKC')),e)}
+  function exactEntry(name) { const k = clean(String(name ?? '').normalize('NFKC')); if (!k) return null; return byKey.get(k)||manual.get(k)||null; }
   // 部位・器具の推定だけに使う部分一致（重量の統合には使わない）
   function guessEntry(name) {
     const k = clean(name); if (!k) return null;
@@ -533,6 +538,7 @@
     const lo = Math.max(entry ? entry.reps[0] : 8, 1), hi = Math.max(entry ? entry.reps[1] : 12, lo);
     const sets = last.map(s => ({ type: 'main', weight: s.weight, reps: s.reps }));
     if (!sets.length) return { sets, note: '', changes: [] };
+    if(entry?.source)return {sets,note:"図鑑から登録した種目は直近の実績を維持",changes:[]};
     if (opts.hold) return { sets, note: opts.holdReason || '維持', changes: [] };
     if (last.some(x=>x.rir===0)) return {sets,note:'前回は限界まで実施。今回は増量を保留',changes:[]};
     const weighted = sets.filter(s => s.weight > 0);
@@ -1424,7 +1430,7 @@
     return { id: uid(), version: 2, store, part, minutes, source: 'import', createdAt: new Date().toISOString(), summary: `${storeLabel(store)}・${PARTS[part]}｜${exercises.length}種目・${total}セット（貼り付け）`, warnings: [], notes: [], exercises };
   }
 
-  const api = { SEARCH_CATALOG, searchKey, variantKey, painHit, ENGINE_VERSION, fitPlanToTime, normName, hasHistory, latestFor, designWarmups, STORES, PARTS, PART_LABELS, ROTATION, EQUIP, CATALOG, DEFAULT_PROFILE, DEFAULT_RATINGS, STORE_EQUIPMENT, REST, normalizeStore, storeLabel, catalogEntry, exactEntry, guessEntry, canonicalName, equipOf, kindOf, inferPart, weightKey,
+  const api = { registerManual, SEARCH_CATALOG, searchKey, variantKey, painHit, ENGINE_VERSION, fitPlanToTime, normName, hasHistory, latestFor, designWarmups, STORES, PARTS, PART_LABELS, ROTATION, EQUIP, CATALOG, DEFAULT_PROFILE, DEFAULT_RATINGS, STORE_EQUIPMENT, REST, normalizeStore, storeLabel, catalogEntry, exactEntry, guessEntry, canonicalName, equipOf, kindOf, inferPart, weightKey,
     parsePain, parseFreeText, parseImport, planFromImport, extractSessions, analyze, recommendPart, prefsNormalized, profileNormalized, ratingsNormalized, storeEquipment, planSession, progressMain, orderForFlow, estimateSeconds,
     validatePlan, aiContext, localChat, applyPreferenceChanges, applyRatings, newSession, sessionExercise, summarizeSession, compareSession, localReview, planIntent, planStats, evidenceFor, coachFor, stallFor, swapOptions, swapExercise, bestsFor, prCheck, allBests, formVideoUrl, recentPRs, e1Trends, weeklyPartSets, exEvidence, evidenceList, suggestNew, newExercise, setConfig, snapPlate, PLATE_EQUIP, caloriesFor, sessionRecordFields, planText, formatSets, e1rm };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.WorkoutEngine = api;

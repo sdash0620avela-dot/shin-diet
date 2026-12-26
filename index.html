@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>AI Life Navi v26.2 筋トレ専用AIコーチ</title>
+<title>AI Life Navi v27.0 筋トレ専用AIコーチ</title>
 <link rel="manifest" href="manifest.json">
 <meta name="theme-color" content="#007AFF">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -530,12 +530,29 @@ dialog.studio button.nova-ex{display:flex;text-align:left;align-items:center;gap
 #lvFocus .run-step button{min-height:46px}
 @media(prefers-reduced-motion:no-preference){tr.pr .lv-check{animation:lift .6s ease-out}@keyframes lift{50%{transform:scale(1.15);box-shadow:0 0 24px #ffc54a}}}
 </style>
-</head>
+<style>
+.exercise-picker[open]{width:min(96vw,500px);height:91dvh;max-height:94dvh;gap:6px}
+.exercise-picker>b{overflow-wrap:anywhere}
+.exercise-picker .catalog-line button[data-online]{width:auto;flex:1;background:var(--card);border:1px solid var(--line)}
+.exercise-picker .catalog-line a{width:auto;min-height:auto}
+.exercise-picker .filters{display:flex;gap:6px}
+.exercise-picker .filters select{min-width:0;flex:1;font-size:14px;padding:6px;height:42px;margin:0}
+.exercise-picker .catalog-line{display:flex;align-items:center;justify-content:space-between;gap:5px;font-size:12px;flex-wrap:wrap}
+.exercise-picker .catalog-line button,.exercise-picker .catalog-line a{font-size:12px;padding:3px;min-height:32px}
+.exercise-picker section button{min-width:0;overflow-wrap:anywhere}
+.exercise-picker section{min-height:94px}
+.exercise-picker section a{flex-shrink:0}
+.exercise-picker .form-info{padding:6px;font-size:13px;overflow-wrap:anywhere}
+.exercise-picker .form-info summary{color:var(--accent)}
+.exercise-picker .form-info[open]{background:var(--card)}
+.exercise-picker input[type=search]{font-size:16px}
+@media(max-height:620px){.exercise-picker[open]{overflow:auto}.exercise-picker section{flex:none;height:160px}}
+</style></head>
 <body class="lv" data-record-focus="daily">
 <div id="updateNotice" class="updateNotice" role="status" aria-live="polite"><span>新しい版を利用できます</span><button type="button" onclick="location.reload()">更新する</button></div>
 
 <header class="app-header">
-  <div class="version-pill">v26.2 筋トレ専用AIコーチ</div>
+  <div class="version-pill">v27.0 筋トレ専用AIコーチ</div>
   <h1 id="appTitle">AI Diet</h1>
   <p id="appSubhead" class="subhead">自分の目標に合わせて記録・評価</p>
 </header>
@@ -983,6 +1000,7 @@ dialog.studio button.nova-ex{display:flex;text-align:left;align-items:center;gap
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="./supabase-config.js"></script>
 <script src="./workout-engine.js"></script>
+<script src="./exercise-search.js"></script>
 <script>
 function showUpdateNotice(){const notice=document.getElementById('updateNotice');if(notice)notice.classList.add('show')}
 if('serviceWorker' in navigator){
@@ -995,7 +1013,7 @@ if('serviceWorker' in navigator){
   }).catch(()=>{});
 }
 const $=id=>document.getElementById(id);
-const APP_VERSION='26.2';
+const APP_VERSION='27.0';
 const APP_PUBLIC_URL='https://sdash0620avela-dot.github.io/shin-diet/';
 const AI_CONSENT_VERSION='1';
 async function fetchWithTimeout(url,options={},timeoutMs=60000){

@@ -20,6 +20,7 @@
   function coach(s = readSettings()) {
     const c = s.workoutCoach && typeof s.workoutCoach === 'object' ? s.workoutCoach : {};
     const owner = isOwner(s);
+    if(Array.isArray(c.savedDiscoveries))for(const row of c.savedDiscoveries)window.ExerciseSearch?.registerWeb(row);
     const profile = c.profile ? E.profileNormalized(c.profile) : owner ? E.profileNormalized(null) : { ...E.profileNormalized(null), age: null, heightCm: null, startWeight: +s.startWeight || null, goalWeight: +s.goalWeight || null, injuries: [], excluded: [], cautions: [] };
     const prefsN = E.prefsNormalized(c.prefs); E.setConfig(prefsN); // プレートの刻みなど、本人の設定を計算に反映
     // 保存済みの項目は全部引き継ぐ（removedNotes・swaps・suggestSkip など、ここで整形しない項目も消さない）
@@ -931,6 +932,7 @@ ${ui.editMode ? `<div class="lv-mini-actions"><button type="button" data-act="ad
   }
   function chosenExercise(a,store,name,pain,fatigue) {
     const ex=E.swapExercise(a,store,'',name,{fatigue:pain?5:fatigue});
+    if(E.exactEntry(name)?.source&&!ex.last){ex.sets=[{type:'main',weight:null,reps:null}];ex.reason='未経験の種目。器具・重量と回数を確認して入力してください';return ex}
     if(!ex.sets.some(x=>x.type==='main')){
       ex.sets.push({type:'main',weight:null,reps:E.exactEntry(name)?.reps?.[0]||10});
     }
@@ -956,51 +958,94 @@ ${ui.editMode ? `<div class="lv-mini-actions"><button type="button" data-act="ad
     const active=readActive(), p=active||ui.plan;
     if(!p) return;
     const old=p.exercises[index], a=analysis(), c=coach(), store=p.store;
-    const names=new Set(E.SEARCH_CATALOG.filter(x=>x.part===p.part).map(x=>x.name));
-    const used=new Set();
+    const db=window.ExerciseSearch;
+
+    const used=new Map(),known=new Set(c.prefs.stores[store]?.available||[]);
     for(const session of a.sessions.slice().reverse()){
-      if(session.store!==store || session.part!==p.part) continue;
+      if(session.store!==store)continue;
       for(const e of session.exercises){
-        const n=String(e.name||'').trim(), hit=E.exactEntry(n);
-        if(!n||hit&&hit.part!==p.part||/[、。！？\n]|分かり|わかり|刺激が|刺激は|効かない|痛かった|してください|にくい|にくく|と思う|でした/.test(n))continue;
+        const n=String(e.name||'').trim(),hit=E.exactEntry(n);
+        if(!n||/[、。！？\n]|分かり|わかり|刺激が|刺激は|効かない|痛かった|してください|にくい|にくく|と思う|でした/.test(n))continue;
         if(!hit&&!e.sets?.some(s=>s.reps>0))continue;
-        used.add(hit?.name||n);
+        const item=hit||{name:n,part:session.part,equip:E.equipOf(n)};
+        if(!used.has(item.name))used.set(item.name,item);
       }
     }
-    const candidates=[...new Set([...used,...names])].filter(n=>allowedChoice(n,store,c,active?.pain||ui.pain) && !p.exercises.some(x=>E.variantKey(x.name)===E.variantKey(n)));
+    const busyNames=new Set(p.exercises.map(x=>E.variantKey(x.name)));
+    const blocked=new Set([...E.storeEquipment(store,c.prefs).missing,...c.prefs.avoid,...(c.profile.excluded||[])].map(E.canonicalName));
+    const pain=E.parsePain(active?.pain||ui.pain||'');
+    const eligible=e=>!blocked.has(E.canonicalName(e.name))&&!busyNames.has(E.variantKey(e.name))
+      && !/ベントオーバー|マシンプルオーバー|bent[ -]?over.*row|machine.*pullover/i.test(e.name)
+      && !c.ratings.some(r=>r.exercise===e.name&&(r.value==='exclude'||r.aspect==='effect'&&r.value==='low'))&&E.painHit(e.name,pain)<6;
     const dlg=document.createElement('dialog');
     dlg.className='exercise-picker';
     dlg.innerHTML=`<form method="dialog"><button>閉じる</button></form><b>${old?h(old.name)+' を変更':'種目を追加'}</b>
-      <p>${h(E.storeLabel(store))}・${h(E.PARTS[p.part])}　履歴＋種目図鑑（${candidates.length}件）</p>
-      <input type="search" placeholder="略称・ひらがなでも検索" aria-label="種目検索">
-      <select aria-label="器具"><option value="">すべての器具</option>${[...new Set(candidates.map(n=>E.equipOf(n)))].map(k=>`<option value="${h(k)}">${h(E.EQUIP[k]?.label||k)}</option>`).join('')}</select>
+      <p>${h(E.storeLabel(store))} · <span data-count></span></p>
+      <input type="search" placeholder="種目名・略称・メーカー名" aria-label="種目検索">
+      <div class="filters"><select aria-label="部位"><option value="">全部位</option>${Object.entries(db.parts).map(([k,v])=>`<option value="${k}">${h(v)}</option>`).join('')}</select>
+      <select aria-label="器具"><option value="">全器具</option>${Object.entries(E.EQUIP).map(([k,v])=>`<option value="${k}">${h(v.label)}</option>`).join('')}</select>
+      <select aria-label="メーカー"><option value="">全メーカー</option><option>Hammer Strength</option><option>Technogym</option></select></div>
+      <div class="catalog-line"><button data-online>AIで外部検索</button><a target="_blank" rel="noopener" href="https://repdb.co/">Exercise data by RepDB (repdb.co)</a></div>
+      <small role="status" data-message></small>
       <section></section><footer><div>適用する種目を選択</div><button disabled>今日だけ</button><button disabled>次回からも</button></footer>`;
     document.body.append(dlg);
     dlg.onclose=()=>dlg.remove();
-    const list=dlg.querySelector('section'), search=dlg.querySelector('input'), equipment=dlg.querySelector('select');
-    const buttons=dlg.querySelectorAll('footer button');
-    let selected='';
-    const fold=E.searchKey;
+    const list=dlg.querySelector('section'),search=dlg.querySelector('input'),[part,equipment,brand]=dlg.querySelectorAll('select');
+    const buttons=dlg.querySelectorAll('footer button'),message=dlg.querySelector('[data-message]'),online=dlg.querySelector('[data-online]');
+    let selected='',limit=30;
+    part.value=p.part;
     function draw(){
-      selected='';
-      buttons.forEach(b=>b.disabled=true);
+      selected='';buttons.forEach(b=>b.disabled=true);
       dlg.querySelector('footer div').textContent='適用する種目を選択';
       list.replaceChildren();
-      for(const name of candidates){
-        const aliases=E.exactEntry(name)?.aliases||[];
-        if(equipment.value && E.equipOf(name)!==equipment.value || ![name,...aliases].some(n=>fold(n).includes(fold(search.value)))) continue;
-        const item=document.createElement('div');
-        const prev=recentSets(a,store,name)[0];
-        item.innerHTML=`<button>${h(name)}<small>${prev?'前回 '+h(E.formatSets(prev.sets)):'種目図鑑 · '+h(E.EQUIP[E.equipOf(name)]?.label||'')+' · 器具と重量を確認'}</small></button><a target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${encodeURIComponent(name+' フォーム')}">動画検索</a>`;
+      const pool=new Map(used);
+      for(const e of db.all())if(!pool.has(e.name))pool.set(e.name,e);
+      const rows=[...pool.values()].filter(e=>(!part.value||part.value===e.part)&&(!equipment.value||equipment.value===e.equip)&&(!brand.value||db.maker(e.name)===brand.value)&&db.matches(e,search.value)&&eligible(e));
+      const score=e=>used.has(e.name)?0:known.has(e.name)?1:e.source==='AI・出典確認'?3:2;
+      rows.sort((a,b)=>score(a)-score(b));
+      dlg.querySelector('[data-count]').textContent=rows.length+'件 ／ 図鑑 '+db.all().length+'件';
+      for(const e of rows.slice(0,limit)){
+        const name=e.name,item=document.createElement('div'),prev=used.has(name)?recentSets(a,store,name)[0]:null;
+        const info=prev?'前回 '+E.formatSets(prev.sets):known.has(name)?'店舗登録済み':(e.source||'種目図鑑')+' · 器具と重量を確認';
+        item.innerHTML=`<button>${h(name)}<small>${h(db.parts[e.part])} · ${h(E.EQUIP[e.equip]?.label)} · ${h(info)}</small></button><a target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${encodeURIComponent(name+' フォーム')}">動画検索</a>`;
         item.firstChild.onclick=()=>{
-          selected=name;
-          dlg.querySelector('footer div').textContent=name;
+          selected=name;dlg.querySelector('footer div').textContent=name;
           buttons.forEach(b=>b.disabled=false);
         };
         list.append(item);
+        const details=document.createElement('details');details.className='form-info';
+        details.innerHTML='<summary>フォーム・出典</summary>';
+        details.ontoggle=async()=>{
+          if(!details.open||details.dataset.read)return;
+          details.dataset.read='1';
+          const body=document.createElement('p');details.append(body);body.textContent='読み込み中…';
+          body.textContent=e.guide||(!e.source?motion(name)[2]:await db.instructions(e))||'個別解説は未登録です。動画検索から確認できます。';
+          const link=document.createElement('a');link.href=e.url||(e.source==='RepDB'?'https://repdb.co/':e.source==='Free Exercise DB'?'https://github.com/yuhonas/free-exercise-db':'');
+          if(e.url||['RepDB','Free Exercise DB'].includes(e.source)){link.textContent='出典を開く ↗';link.target='_blank';link.rel='noopener';details.append(link)}
+        };list.append(details);
       }
-      if(!list.children.length) list.textContent='候補がありません。検索条件を変更してください。';
+      if(rows.length>limit){const more=document.createElement('button');more.textContent='さらに30件表示';more.onclick=()=>{const top=list.scrollTop;limit+=30;draw();list.scrollTop=top};list.append(more)}
+      if(!rows.length)list.textContent='該当なし。全部位・全器具に切り替えるか、種目名を入力して外部検索してください。';
     }
+    online.onclick=async()=>{
+      const query=search.value.trim();
+      if(query.length<2){message.textContent='検索する種目名を2文字以上入力してください';return}
+      if(!ensureAiConsent())return;
+      online.disabled=true;message.textContent='出典を照合中…';
+      try{
+        const result=await aiPost({kind:'exercise_lookup',query:query.slice(0,80),part:part.value},55000);
+        if(!dlg.open)return;
+        if(!Array.isArray(result.items))throw Error('検索サーバーが未更新です。図鑑検索は利用できます');
+        const found=(result.items||[]).filter(r=>db.registerWeb(r));
+        if(!found.length)throw Error('出典を確認できる種目がありませんでした');
+        writeCoach(cc=>{cc.savedDiscoveries=[...new Map([...(cc.savedDiscoveries||[]),...found].map(r=>[r.name,r])).values()]});
+        if(query!==search.value.trim()){message.textContent='検索結果を保存しました';return}
+        const first=found.map(r=>db.registerWeb(r)).find(eligible);
+        if(!first)throw Error('候補は現在のメニュー・除外条件により選択できません');
+        part.value=first.part;equipment.value=brand.value='';search.value=first.name;draw();
+        message.textContent='出典付き候補を保存しました。店舗の設備を確認してください';
+      }catch(err){message.textContent=err.message||'検索に失敗しました'}finally{online.disabled=false}
+    };
     buttons.forEach((button,remember)=>button.onclick=()=>{
       const now=readActive()||ui.plan;
       if(!selected||now?.id!==p.id||now?.store!==store||now?.part!==p.part||now.exercises[index]?.name!==old?.name){
@@ -1034,7 +1079,8 @@ ${ui.editMode ? `<div class="lv-mini-actions"><button type="button" data-act="ad
       dlg.close();
       toast(selected+'　'+(remember?'次回からも適用':'今日だけ適用'));
     });
-    search.oninput=equipment.onchange=draw;
+    search.oninput=part.onchange=brand.onchange=equipment.onchange=()=>{limit=30;list.scrollTop=0;message.textContent='';draw()};
+    db.refresh().then(changed=>{if(changed&&dlg.open&&!selected){const top=list.scrollTop;draw();list.scrollTop=top}});
     draw();dlg.showModal();
   }
   function addExerciseHtml(part) {
