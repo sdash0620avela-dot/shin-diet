@@ -150,7 +150,71 @@
   function storeLabel(id) { return STORES[id] ? STORES[id].label : (id || '店舗不明'); }
 
   // 種目名は「完全一致（正式名・別名）」だけを同一種目とみなす。似た名前の別機器を勝手に統合しない（spec 3・16）
-  function exactEntry(name) { const k = clean(String(name ?? '').normalize('NFKC')); if (!k) return null; return CATALOG.find(e => clean(e.name) === k || e.aliases.some(a => clean(a) === k)) || null; }
+  // Manual discovery does not certify gym equipment or seed automatic plans.
+  const SEARCH_CATALOG = [...CATALOG,
+    C('ダンベルショルダープレス','shoulders','dumbbell','compound',[8,12],{aliases:['DBショルダープレス', 'シーテッドダンベルショルダープレス', 'ダンベル肩プレス', 'ダンベルプレス', 'DumbbellShoulderPress'],moves:['overhead']}),
+    C('スタンディングダンベルショルダープレス','shoulders','dumbbell','compound',[8,12],{aliases:['立位DBショルダープレス'],moves:['overhead']}),
+    C('アーノルドプレス','shoulders','dumbbell','compound',[8,12],{aliases:['DBアーノルドプレス'],moves:['overhead']}),
+    C('片手ダンベルショルダープレス','shoulders','dumbbell','compound',[8,12],{aliases:['ワンハンドDBショルダープレス'],moves:['overhead']}),
+    C('ダンベルフロントレイズ','shoulders','dumbbell','isolation',[12,15],{aliases:[],moves:['raise']}),
+    C('インクラインDBサイドレイズ','shoulders','dumbbell','isolation',[12,15],{aliases:[],moves:['raise']}),
+    C('シーテッドサイドレイズ','shoulders','dumbbell','isolation',[12,15],{aliases:[],moves:['raise']}),
+    C('インクラインリアレイズ','shoulders','dumbbell','isolation',[12,15],{aliases:['インクラインリアデルトフライ'],moves:['raise']}),
+    C('ライイングサイドレイズ','shoulders','dumbbell','isolation',[12,15],{aliases:[],moves:['raise']}),
+    C('ダンベルリアレイズ','shoulders','dumbbell','isolation',[12,15],{aliases:['DBリバースフライ'],moves:['raise']}),
+    C('ケーブルフロントレイズ','shoulders','cable','isolation',[12,15],{aliases:[],moves:['raise']}),
+    C('両手ケーブルサイドレイズ','shoulders','cable','isolation',[12,15],{aliases:[],moves:['raise']}),
+    C('ケーブルアップライトロウ','shoulders','cable','isolation',[12,15],{aliases:['ケーブルアップライトロー'],moves:['raise']}),
+    C('ミリタリープレス','shoulders','barbell','compound',[8,12],{aliases:['オーバーヘッドプレス', 'OHP'],moves:['overhead']}),
+    C('シーテッドバーベルショルダープレス','shoulders','barbell','compound',[8,12],{aliases:['バーベルショルダープレス'],moves:['overhead']}),
+    C('スミスショルダープレス','shoulders','smith','compound',[8,12],{aliases:['スミスマシンショルダープレス'],moves:['overhead']}),
+    C('マシンサイドレイズ','shoulders','machine','isolation',[12,15],{aliases:['ラテラルレイズマシン'],moves:['raise']}),
+    C('ダンベルベンチプレス','chest','dumbbell','compound',[8,12],{aliases:['フラットDBプレス'],moves:['press']}),
+    C('ダンベルフロアプレス','chest','dumbbell','compound',[8,12],{aliases:[],moves:['press']}),
+    C('ダンベルスクイーズプレス','chest','dumbbell','compound',[8,12],{aliases:[],moves:['press']}),
+    C('デクラインダンベルプレス','chest','dumbbell','compound',[8,12],{aliases:[],moves:['press']}),
+    C('インクラインダンベルフライ','chest','dumbbell','isolation',[12,15],{aliases:[],moves:['fly']}),
+    C('デクラインダンベルフライ','chest','dumbbell','isolation',[12,15],{aliases:[],moves:['fly']}),
+    C('ローケーブルフライ','chest','cable','isolation',[12,15],{aliases:[],moves:['fly']}),
+    C('ハイケーブルフライ','chest','cable','isolation',[12,15],{aliases:[],moves:['fly']}),
+    C('プッシュアップ','chest','bodyweight','compound',[8,12],{aliases:['腕立て伏せ'],moves:['press']}),
+    C('インクラインプッシュアップ','chest','bodyweight','compound',[8,12],{aliases:[],moves:['press']}),
+    C('デクラインプッシュアップ','chest','bodyweight','compound',[8,12],{aliases:[],moves:['press']}),
+    C('片手ケーブルロー','back','cable','compound',[8,12],{aliases:['ワンハンドケーブルロー'],moves:['row']}),
+    C('ワイドグリップケーブルロー','back','cable','compound',[8,12],{aliases:[],moves:['row']}),
+    C('片手ラットプルダウン','back','cable','compound',[8,12],{aliases:[],moves:['pull']}),
+    C('リバースグリップラットプルダウン','back','cable','compound',[8,12],{aliases:[],moves:['pull']}),
+    C('クローズグリップラットプルダウン','back','cable','compound',[8,12],{aliases:[],moves:['pull']}),
+    C('ハイロー','back','machine','compound',[8,12],{aliases:['ハイロウ'],moves:['row']}),
+    C('マシンローイング','back','machine','compound',[8,12],{aliases:[],moves:['row']}),
+    C('チェストサポートロー','back','machine','compound',[8,12],{aliases:[],moves:['row']}),
+    C('インバーテッドロウ','back','bodyweight','compound',[8,12],{aliases:['斜め懸垂'],moves:['pull']}),
+    C('パラレルグリップ懸垂','back','bodyweight','compound',[8,12],{aliases:[],moves:['pull']}),
+    C('ゴブレットスクワット','legs','dumbbell','compound',[8,12],{aliases:[],moves:['knee']}),
+    C('ダンベルステップアップ','legs','dumbbell','compound',[8,12],{aliases:[],moves:['knee']}),
+    C('リバースランジ','legs','dumbbell','compound',[8,12],{aliases:[],moves:['knee']}),
+    C('片脚レッグプレス','legs','machine','compound',[8,12],{aliases:[],moves:['knee']}),
+    C('片脚レッグエクステンション','legs','machine','compound',[8,12],{aliases:[],moves:['knee']}),
+    C('グルートブリッジ','legs','bodyweight','compound',[8,12],{aliases:['ヒップリフト'],moves:['hip']}),
+    C('片脚ヒップリフト','legs','bodyweight','compound',[8,12],{aliases:[],moves:['hip']}),
+    C('スタンディングカーフレイズ','legs','bodyweight','isolation',[12,15],{aliases:[],moves:['calf']}),
+    C('コンセントレーションカール','arms','dumbbell','isolation',[12,15],{aliases:[],moves:['curl'], muscle:'biceps'}),
+    C('スパイダーカール','arms','dumbbell','isolation',[12,15],{aliases:[],moves:['curl'], muscle:'biceps'}),
+    C('クロスボディハンマーカール','arms','dumbbell','isolation',[12,15],{aliases:[],moves:['curl'], muscle:'biceps'}),
+    C('ゾットマンカール','arms','dumbbell','isolation',[12,15],{aliases:[],moves:['curl'], muscle:'biceps'}),
+    C('ロープハンマーカール','arms','cable','isolation',[12,15],{aliases:[],moves:['curl'], muscle:'biceps'}),
+    C('ベイジアンカール','arms','cable','isolation',[12,15],{aliases:[],moves:['curl'], muscle:'biceps'}),
+    C('片手ケーブルカール','arms','cable','isolation',[12,15],{aliases:[],moves:['curl'], muscle:'biceps'}),
+    C('ダンベルキックバック','arms','dumbbell','isolation',[12,15],{aliases:[],moves:['extension'], muscle:'triceps'}),
+    C('フレンチプレス','arms','dumbbell','isolation',[12,15],{aliases:['ダンベルフレンチプレス'],moves:['extension'], muscle:'triceps'}),
+    C('ローププレスダウン','arms','cable','isolation',[12,15],{aliases:[],moves:['extension'], muscle:'triceps'}),
+    C('片手プレスダウン','arms','cable','isolation',[12,15],{aliases:[],moves:['extension'], muscle:'triceps'}),
+    C('リバースグリッププレスダウン','arms','cable','isolation',[12,15],{aliases:[],moves:['extension'], muscle:'triceps'}),
+  ];
+  function searchKey(s){
+    return String(s).normalize('NFKC').toLowerCase().replace(/[ぁ-ゖ]/g,c=>String.fromCharCode(c.charCodeAt(0)+96)).replace(/[・\sー-]/g,'').replace(/db|ダンベル/g,'ダンベル');
+  }
+  function exactEntry(name) { const k = clean(String(name ?? '').normalize('NFKC')); if (!k) return null; return SEARCH_CATALOG.find(e => clean(e.name) === k || e.aliases.some(a => clean(a) === k)) || null; }
   // 部位・器具の推定だけに使う部分一致（重量の統合には使わない）
   function guessEntry(name) {
     const k = clean(name); if (!k) return null;
@@ -1360,7 +1424,7 @@
     return { id: uid(), version: 2, store, part, minutes, source: 'import', createdAt: new Date().toISOString(), summary: `${storeLabel(store)}・${PARTS[part]}｜${exercises.length}種目・${total}セット（貼り付け）`, warnings: [], notes: [], exercises };
   }
 
-  const api = { variantKey, painHit, ENGINE_VERSION, fitPlanToTime, normName, hasHistory, latestFor, designWarmups, STORES, PARTS, PART_LABELS, ROTATION, EQUIP, CATALOG, DEFAULT_PROFILE, DEFAULT_RATINGS, STORE_EQUIPMENT, REST, normalizeStore, storeLabel, catalogEntry, exactEntry, guessEntry, canonicalName, equipOf, kindOf, inferPart, weightKey,
+  const api = { SEARCH_CATALOG, searchKey, variantKey, painHit, ENGINE_VERSION, fitPlanToTime, normName, hasHistory, latestFor, designWarmups, STORES, PARTS, PART_LABELS, ROTATION, EQUIP, CATALOG, DEFAULT_PROFILE, DEFAULT_RATINGS, STORE_EQUIPMENT, REST, normalizeStore, storeLabel, catalogEntry, exactEntry, guessEntry, canonicalName, equipOf, kindOf, inferPart, weightKey,
     parsePain, parseFreeText, parseImport, planFromImport, extractSessions, analyze, recommendPart, prefsNormalized, profileNormalized, ratingsNormalized, storeEquipment, planSession, progressMain, orderForFlow, estimateSeconds,
     validatePlan, aiContext, localChat, applyPreferenceChanges, applyRatings, newSession, sessionExercise, summarizeSession, compareSession, localReview, planIntent, planStats, evidenceFor, coachFor, stallFor, swapOptions, swapExercise, bestsFor, prCheck, allBests, formVideoUrl, recentPRs, e1Trends, weeklyPartSets, exEvidence, evidenceList, suggestNew, newExercise, setConfig, snapPlate, PLATE_EQUIP, caloriesFor, sessionRecordFields, planText, formatSets, e1rm };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.WorkoutEngine = api;

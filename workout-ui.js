@@ -956,17 +956,22 @@ ${ui.editMode ? `<div class="lv-mini-actions"><button type="button" data-act="ad
     const active=readActive(), p=active||ui.plan;
     if(!p) return;
     const old=p.exercises[index], a=analysis(), c=coach(), store=p.store;
-    const names=new Set(E.CATALOG.filter(x=>x.part===p.part).map(x=>x.name));
+    const names=new Set(E.SEARCH_CATALOG.filter(x=>x.part===p.part).map(x=>x.name));
     const used=new Set();
     for(const session of a.sessions.slice().reverse()){
       if(session.store!==store || session.part!==p.part) continue;
-      for(const e of session.exercises) used.add(e.name);
+      for(const e of session.exercises){
+        const n=String(e.name||'').trim(), hit=E.exactEntry(n);
+        if(!n||hit&&hit.part!==p.part||/[、。！？\n]|分かり|わかり|刺激が|刺激は|効かない|痛かった|してください|にくい|にくく|と思う|でした/.test(n))continue;
+        if(!hit&&!e.sets?.some(s=>s.reps>0))continue;
+        used.add(hit?.name||n);
+      }
     }
     const candidates=[...new Set([...used,...names])].filter(n=>allowedChoice(n,store,c,active?.pain||ui.pain) && !p.exercises.some(x=>E.variantKey(x.name)===E.variantKey(n)));
     const dlg=document.createElement('dialog');
     dlg.className='exercise-picker';
     dlg.innerHTML=`<form method="dialog"><button>閉じる</button></form><b>${old?h(old.name)+' を変更':'種目を追加'}</b>
-      <p>${h(E.storeLabel(store))}・${h(E.PARTS[p.part])}　使用履歴順</p>
+      <p>${h(E.storeLabel(store))}・${h(E.PARTS[p.part])}　履歴＋種目図鑑（${candidates.length}件）</p>
       <input type="search" placeholder="略称・ひらがなでも検索" aria-label="種目検索">
       <select aria-label="器具"><option value="">すべての器具</option>${[...new Set(candidates.map(n=>E.equipOf(n)))].map(k=>`<option value="${h(k)}">${h(E.EQUIP[k]?.label||k)}</option>`).join('')}</select>
       <section></section><footer><div>適用する種目を選択</div><button disabled>今日だけ</button><button disabled>次回からも</button></footer>`;
@@ -975,7 +980,7 @@ ${ui.editMode ? `<div class="lv-mini-actions"><button type="button" data-act="ad
     const list=dlg.querySelector('section'), search=dlg.querySelector('input'), equipment=dlg.querySelector('select');
     const buttons=dlg.querySelectorAll('footer button');
     let selected='';
-    const fold=s=>s.normalize('NFKC').toLowerCase().replace(/[ぁ-ゖ]/g,ch=>String.fromCharCode(ch.charCodeAt(0)+96)).replace(/\s/g,'');
+    const fold=E.searchKey;
     function draw(){
       selected='';
       buttons.forEach(b=>b.disabled=true);
@@ -983,10 +988,10 @@ ${ui.editMode ? `<div class="lv-mini-actions"><button type="button" data-act="ad
       list.replaceChildren();
       for(const name of candidates){
         const aliases=E.exactEntry(name)?.aliases||[];
-        if(equipment.value && E.equipOf(name)!==equipment.value || !fold([name,...aliases].join(' ')).includes(fold(search.value))) continue;
+        if(equipment.value && E.equipOf(name)!==equipment.value || ![name,...aliases].some(n=>fold(n).includes(fold(search.value)))) continue;
         const item=document.createElement('div');
         const prev=recentSets(a,store,name)[0];
-        item.innerHTML=`<button>${h(name)}<small>${prev?'前回 '+h(E.formatSets(prev.sets)):'重量を確認'}</small></button><a target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${encodeURIComponent(name+' フォーム')}">動画検索</a>`;
+        item.innerHTML=`<button>${h(name)}<small>${prev?'前回 '+h(E.formatSets(prev.sets)):'種目図鑑 · '+h(E.EQUIP[E.equipOf(name)]?.label||'')+' · 器具と重量を確認'}</small></button><a target="_blank" rel="noopener" href="https://www.youtube.com/results?search_query=${encodeURIComponent(name+' フォーム')}">動画検索</a>`;
         item.firstChild.onclick=()=>{
           selected=name;
           dlg.querySelector('footer div').textContent=name;
@@ -1379,7 +1384,7 @@ ${ui.editMode ? `<div class="lv-mini-actions"><button type="button" data-act="ad
       <div class="lv-add-row"><input id="lvRatingEx" placeholder="種目名"><select id="lvRatingAspect">${Object.entries(aspects).map(([k, v]) => `<option value="${k}">${v}</option>`).join('')}</select></div>
       <input id="lvRatingNote" placeholder="内容（例：胸に効く／肘が痛む）"><button type="button" class="sub" data-act="addrating">評価を追加</button></div>
       <div class="lv-card"><h3>店舗の設備</h3>${Object.entries(eq).map(([id, e]) => `<div><b>${E.storeLabel(id)}</b><label>プレート刻み<select data-gym="${id}">${[0,2.5,5,10,20].map(n=>`<option value="${n}" ${(c.prefs.stores[id].plateStep||0)===n?'selected':''}>${n?n+' kg':'共通設定'}</option>`).join('')}</select></label>
-        <details><summary>この店舗で使えない種目</summary>${E.CATALOG.map(x=>`<label class="lv-core"><input type="checkbox" data-missing="${id}" value="${h(x.name)}" ${c.prefs.stores[id].missing.includes(x.name)?'checked':''}>${h(x.name)}</label>`).join('')}</details><div class="lv-muted small">${h(e.notes.join('／'))}${c.prefs.stores[id].missing.length ? `／本人申告でなし：${h(c.prefs.stores[id].missing.join('、'))}` : ''}</div></div>`).join('')}
+        <details><summary>この店舗で使えない種目</summary>${E.SEARCH_CATALOG.map(x=>`<label class="lv-core"><input type="checkbox" data-missing="${id}" value="${h(x.name)}" ${c.prefs.stores[id].missing.includes(x.name)?'checked':''}>${h(x.name)}</label>`).join('')}</details><div class="lv-muted small">${h(e.notes.join('／'))}${c.prefs.stores[id].missing.length ? `／本人申告でなし：${h(c.prefs.stores[id].missing.join('、'))}` : ''}</div></div>`).join('')}
       <p class="lv-muted small">ダンベルは本店・塩田店で共通、マシン・ケーブル・プレート式は店舗・機器ごとに重量を管理します。</p></div>
       <div class="lv-card"><h3>AIコーチへの指示（任意）</h3><p class="lv-muted small">以前のコーチと決めた指示があれば保存できます。毎回貼る必要はありません。</p><textarea id="lvBrief" maxlength="12000">${h(c.brief)}</textarea><button type="button" class="sub" data-act="savebrief">指示を保存</button></div>`;
   }
